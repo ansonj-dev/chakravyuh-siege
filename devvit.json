@@ -1,0 +1,35 @@
+{
+  "$schema": "https://developers.reddit.com/schema/config-file.v1.json",
+  "name": "chakravyuh-siege",
+  "post": {
+    "dir": "dist/client",
+    "entrypoints": {
+      "default": { "entry": "splash.html", "height": "tall", "inline": true },
+      "game": { "entry": "game.html" }
+    }
+  },
+  "server": { "dir": "dist/server", "entry": "index.cjs" },
+  "permissions": {
+    "redis": true,
+    "reddit": { "asUser": ["SUBMIT_COMMENT"] }
+  },
+  "menu": {
+    "items": [
+      { "label": "Create a Chakravyuh Siege post", "description": "Post today's siege", "location": "subreddit", "forUserType": "moderator", "endpoint": "/internal/menu/post-create" },
+      { "label": "Reset forged Vyuhs", "description": "Remove all community-forged puzzles", "location": "subreddit", "forUserType": "moderator", "endpoint": "/internal/menu/reset-forge" }
+    ]
+  },
+  "triggers": {
+    "onAppInstall": "/internal/triggers/on-app-install",
+    "onPostDelete": "/internal/triggers/on-post-delete"
+  },
+  "scheduler": {
+    "tasks": {
+      "daily-siege": { "endpoint": "/internal/cron/daily-siege", "cron": "0 0 * * *" },
+      "rally-noon": { "endpoint": "/internal/cron/rally-noon", "cron": "0 14 * * *" },
+      "rally-last": { "endpoint": "/internal/cron/rally-last", "cron": "0 21 * * *" }
+    }
+  },
+  "marketingAssets": { "icon": "icon.png" },
+  "scripts": { "build": "npm run build" }
+}
