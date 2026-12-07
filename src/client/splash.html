@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Chakravyuh Siege</title>
+    <link rel="stylesheet" href="./style.css" />
+  </head>
+  <body>
+    <canvas id="bg"></canvas>
+    <div class="splash">
+      <canvas id="wheel" width="560" height="560"></canvas>
+      <h1 id="h">Chakravyuh Siege</h1>
+      <div class="taunt" id="taunt"></div>
+      <div class="sub" id="sub">Turn the rings. Open the path. Reach the core.</div>
+      <div style="width:72%;max-width:340px">
+        <div id="hp"><i></i></div>
+        <div id="hpt"></div>
+      </div>
+      <button class="btn gold" id="go" style="margin-top:6px;font-size:20px;padding:10px 28px">Break the wall</button>
+    </div>
+    <script type="module" src="./splash.ts"></script>
+  </body>
+</html>
