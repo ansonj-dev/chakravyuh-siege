@@ -9,7 +9,7 @@ We wanted a daily game that felt like that story. It had to be short enough for 
 **Chakravyuh Siege** is a daily wheel puzzle that lives inside a Reddit post. Turn the rings, open the path, and break the wall together.
 
 - **Play it:** [demo post in r/chakravyuh_siege_dev](https://www.reddit.com/r/chakravyuh_siege_dev/comments/1yg2dnx/chakravyuh_siege_8_vritra_raids_the_garuda_vyuh/) · [app listing](https://developers.reddit.com/apps/chakravyuh-siege)
-- **Watch it:** [YouTube](PASTE-YOUTUBE-URL) · [desktop MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-desktop.mp4) · [mobile MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-mobile.mp4). Both follow a brand-new player from the splash card through the whole game.
+- **Watch it:** [YouTube](https://youtu.be/prsrNgAWqas) · [desktop MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-desktop.mp4) · [mobile MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-mobile.mp4). Both follow a brand-new player from the splash card through the whole game.
 
 ![Today's siege on the splash card](docs/screenshots/desktop-01-splash.png)
 
