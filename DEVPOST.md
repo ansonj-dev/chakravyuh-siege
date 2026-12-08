@@ -10,7 +10,7 @@ A daily wheel puzzle for Reddit, built on the Chakravyuh, the spinning battle fo
 
 | | |
 |---|---|
-| Play on Reddit | **[Demo post](PASTE-DEMO-POST-URL)** in [r/chakravyuh_siege_dev](https://www.reddit.com/r/chakravyuh_siege_dev/) |
+| Play on Reddit | **[Demo post](https://www.reddit.com/r/chakravyuh_siege_dev/comments/1yg2dnx/chakravyuh_siege_8_vritra_raids_the_garuda_vyuh/)** in [r/chakravyuh_siege_dev](https://www.reddit.com/r/chakravyuh_siege_dev/) |
 | App listing | [developers.reddit.com/apps/chakravyuh-siege](https://developers.reddit.com/apps/chakravyuh-siege) |
 | Gameplay video | [YouTube](PASTE-YOUTUBE-URL) · [desktop MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-desktop.mp4) · [mobile MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-mobile.mp4) |
 | Source | [github.com/ansonj-dev/chakravyuh-siege](https://github.com/ansonj-dev/chakravyuh-siege) |
