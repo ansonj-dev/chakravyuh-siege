@@ -9,9 +9,8 @@ We wanted a daily game that felt like that story. It had to be short enough for 
 **Chakravyuh Siege** is a daily wheel puzzle that lives inside a Reddit post. Turn the rings, open the path, and break the wall together.
 
 - **Play it:** [demo post in r/chakravyuh_siege_dev](https://www.reddit.com/r/chakravyuh_siege_dev/comments/1yg2dnx/chakravyuh_siege_8_vritra_raids_the_garuda_vyuh/) · [app listing](https://developers.reddit.com/apps/chakravyuh-siege)
-- **Watch it:** [YouTube](https://youtu.be/prsrNgAWqas) · [desktop MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-desktop.mp4) · [mobile MP4](https://github.com/ansonj-dev/chakravyuh-siege/releases/download/v0.6.0/chakravyuh-siege-mobile.mp4). Both follow a brand-new player from the splash card through the whole game.
 
-![Today's siege on the splash card](docs/screenshots/desktop-01-splash.png)
+![Today's siege on the splash card](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/desktop-01-splash.png)
 
 **The daily puzzle**
 - Five concentric rings of 12 sectors. Dark cells are open floor, lettered cells are wall.
@@ -28,7 +27,7 @@ We wanted a daily game that felt like that story. It had to be short enough for 
   - **Mirror clasps:** chained rings turn the same way instead of opposite.
 - **Ambush.** Once per siege the asura strikes. Tap the red mark in time to parry for bonus damage.
 
-![A bound-ring siege, with the coach tip and light meter](docs/screenshots/desktop-02-siege.png)
+![A bound-ring siege, with the coach tip and light meter](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/desktop-02-siege.png)
 
 **Built for a community**
 - **Shared boss.** Every clear wounds the day's asura for the whole subreddit. Its health scales with yesterday's turnout, so a small community can win and a big one has to work for it.
@@ -40,14 +39,14 @@ We wanted a daily game that felt like that story. It had to be short enough for 
 - **Streaks, six ranks, and the Hall**, with Today, Week, All time and Forgers boards and a "next rival" nudge.
 - **Asura Dex.** Clear an asura's siege to unlock its portrait and a real legend about it.
 
-![An ambush mid-siege: tap the red mark to parry](docs/screenshots/desktop-03-ambush.png)
+![An ambush mid-siege: tap the red mark to parry](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/desktop-03-ambush.png)
 
 **Fast onboarding, clear ending**
 - One short story card, then three hands-on lessons with a Skip link: turning, clasps, and hints.
 - During play, a coach speaks only when something changes, such as which ring the light reached or which ring is in the way. It never reveals the route.
 - One result card with stars, move squares, rank, streak, boss damage and a Dex unlock. Its actions are **Share**, **Join the subreddit** and **Done**, and the wheel is ready to replay straight away.
 
-![The result card](docs/screenshots/desktop-04-result.png)
+![The result card](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/desktop-04-result.png)
 
 ## How we built it
 
@@ -64,7 +63,7 @@ We wanted a daily game that felt like that story. It had to be short enough for 
   - **Asura portraits:** artwork supplied by the author.
   - **Fonts:** Yatra One and Rajdhani, under the SIL Open Font License.
 
-![The Forge, with Forge of the Day pinned on top](docs/screenshots/desktop-05-forge.png)
+![The Forge, with Forge of the Day pinned on top](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/desktop-05-forge.png)
 
 ## Challenges we ran into
 
@@ -87,7 +86,7 @@ We wanted a daily game that felt like that story. It had to be short enough for 
   - full keyboard play (arrow keys, H, U, R);
   - reduced-motion support and pinch-zoom.
 
-![Mobile: onboarding, a twisted siege, and the result card](docs/screenshots/mobile-06-phone.png)
+![Mobile: onboarding, a twisted siege, and the result card](https://raw.githubusercontent.com/ansonj-dev/chakravyuh-siege/main/docs/screenshots/mobile-06-phone.png)
 
 ## What we learned
 
