@@ -1,4 +1,4 @@
-import type { Link, Puzzle } from './vyuh';
+import type { Link, Puzzle, Twist } from './vyuh';
 
 export type BoardRow = { name: string; moves: number; ms: number; stars: number };
 
@@ -29,7 +29,7 @@ export type Me = {
   points: number;
 };
 
-export type DailyResult = { moves: number; ms: number; stars: number; hints: number; parries?: number; shared?: boolean };
+export type DailyResult = { moves: number; ms: number; stars: number; hints: number; parries?: number; shared?: boolean; trail?: number[] };
 export type Rival = { name: string; moves: number; rank: number } | null;
 export type Score = { name: string; score: number };
 
@@ -50,6 +50,9 @@ export type StateResponse = {
   tomorrow: number;
   msToNext: number;
   ambushes: number[];
+  subreddit: string;
+  /** Forge of the Day: a community Vyuh picked for everyone */
+  featured: ForgedMeta | null;
 };
 
 export type SplashResponse = {
@@ -62,6 +65,10 @@ export type SplashResponse = {
   bossBroken: boolean;
   solved: boolean;
   stars: number;
+  moves: number;
+  streak: number;
+  subreddit: string;
+  twist?: Twist;
 };
 
 export type SolveRequest = { moves: number[]; ms: number; hints: number; parries: number };
@@ -81,6 +88,7 @@ export type SolveResponse = {
   newDex?: boolean;
   tokens?: number;
   rival?: Rival;
+  trail?: number[];
 };
 
 export type ForgedMeta = {

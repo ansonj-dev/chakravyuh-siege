@@ -1,8 +1,12 @@
 /** all Redis keys in one place. Everything holding a username expires within 35-120 days. */
 export const K = {
-  daily: (day: number) => `v1:daily:${day}`,
-  board: (day: number) => `v1:board:${day}`,
-  results: (day: number) => `v1:res:${day}`,
+  // v2: daily boards carry the asura's twist, so scores from untwisted v1 boards stay separate
+  daily: (day: number) => `v2:daily:${day}`,
+  board: (day: number) => `v2:board:${day}`,
+  results: (day: number) => `v2:res:${day}`,
+  featured: (day: number) => `v1:forge:featured:${day}`,
+  featuredSeen: 'v1:forge:featured-seen',
+  flairSet: (name: string) => `v1:flair:${name.toLowerCase()}`,
   user: (name: string) => `v1:user:${name.toLowerCase()}`,
   boss: (day: number) => `v2:boss:${day}`,
   bossTop: (day: number) => `v2:bosstop:${day}`,

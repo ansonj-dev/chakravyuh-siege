@@ -1,6 +1,6 @@
 import {
-  FORMATIONS, R, SIGILS, applyMove, connected, expand, findRoute, inverseMove, masksOf, mod, moveCode, moveDir, moveRing,
-  popcount, solve, starsFor, tutorialPuzzle, validateForge,
+  FORMATIONS, R, SIGILS, TWIST_NAMES, applyMove, connected, dayLabel, depthTrail, findRoute, inverseMove, legalMove, lightDepth, mod, moveCode,
+  moveDir, moveRing, popcount, solve, starsFor, trailText, tutorialPuzzle, twistKindForAsura, twistLabel, twistRule, validateForge,
 } from '../shared/vyuh';
 import type { Puzzle } from '../shared/vyuh';
 import { ASURAS, FACTS, GUARDIANS, asuraOfDay } from '../shared/lore';
@@ -8,14 +8,16 @@ import type { Asura } from '../shared/lore';
 import type { ForgedMeta, SolveResponse, StateResponse } from '../shared/api';
 import { api } from './api';
 import { Board } from './board';
-import { cycleMode, getMode, haptic, music, pick, play, unlock } from './audio';
+import { haptic, isMusicOn, isSfxOn, music, pick, play, setMusic, setSfx, unlock } from './audio';
 import type { Track } from './audio';
 import { startBackground } from './fx';
 import { $, alertBanner, btn, clearTip, el, fmtCountdown, fmtTime, modal, pickOne, tip, toast } from './ui';
-import type { TipKind } from './ui';
 
 type Kind = 'daily' | 'forged' | 'tutorial';
-type Run = { kind: Kind; puzzle: Puzzle; off: number[]; moves: number[]; t0: number; hints: number; parries: number; done: boolean; ambush: number; plan: number[]; depth: number; overNoted: boolean };
+type Run = {
+  kind: Kind; puzzle: Puzzle; off: number[]; moves: number[]; t0: number; hints: number; parries: number; done: boolean;
+  ambush: number; plan: number[]; depth: number; stale: number; chainTold: boolean; overNoted: boolean;
+};
 type Tab = 'siege' | 'dex' | 'forge' | 'hall' | 'guide';
 
 const A = (i: number): Asura => ASURAS[mod(i, ASURAS.length)] as Asura;
@@ -31,42 +33,40 @@ try {
 } catch {
   /* storage can be unavailable */
 }
-/** how many rings the gold light reaches from the gate (5 means the core is open) */
-function lightDepth(open: number[], off: number[]): number {
-  const m = masksOf(open, off);
-  if (((m[0] ?? 0) & 1) === 0) return 0;
-  let reach = expand(1, m[0] ?? 0);
-  let d = 1;
-  for (let r = 1; r < R; r++) {
-    const inn = reach & (m[r] ?? 0);
-    if (inn === 0) break;
-    reach = expand(inn, m[r] ?? 0);
-    d++;
-  }
-  return d;
-}
 const gname = (r: number): string => GUARDIANS[r]?.name ?? '';
-/** a short, honest tip after every turn: what changed and where to look next, never the route itself */
+/** speaks only when something changed or the player is circling: never the route itself */
 function coach(ring: number, prev: number): void {
   if (!run) return;
   const d = run.depth;
   if (d > prev) play('bell', 0.45, 0.7 + d * 0.13);
-  if (!tipsOn || d >= R) return;
+  if (d >= R) return;
+  run.stale = d === prev ? run.stale + 1 : 0;
+  if (!tipsOn) return;
   const link = run.puzzle.links.find((l) => l[0] === ring || l[1] === ring);
   const partner = link ? (link[0] === ring ? link[1] : link[0]) : -1;
-  let t: [TipKind, string];
-  if (d === 0) t = ['warn', `The Gate is sealed. Turn ring 1 (${gname(0)}) until an open cell sits under the gold arrow.`];
-  else if (d > prev) t = ['good', `The light reaches ring ${d} (${gname(d - 1)}). Now bring an open cell on ring ${d + 1} (${gname(d)}) beside the glow.`];
-  else if (d < prev) t = ['warn', partner >= 0 ? `The light fell back to ring ${d}. Rings ${ring + 1} and ${partner + 1} are chained, so one turn moved both.` : `The light fell back to ring ${d}: that ring was carrying it. Turn it back, or undo (costs a move).`];
-  else if (partner >= 0) t = ['info', `Chained: turning ring ${ring + 1} also turned ring ${partner + 1} the other way.`];
-  else if (ring === d) t = ['info', `Not lined up yet. Keep turning ring ${d + 1}, or try the other direction.`];
-  else t = ['info', `The light stops at ring ${d}. Ring ${d + 1} (${gname(d)}) is the one in the way.`];
+  const tw = run.puzzle.twist;
+  const nextBound = tw?.kind === 'bound' && tw.ring === d;
   const over = run.moves.length - run.puzzle.par;
-  if (over >= 4 && !run.overNoted) {
+  if (over >= 5 && !run.overNoted) {
     run.overNoted = true;
-    t = ['warn', `${over} moves over par. Reset gives a clean slate; stars use your final move count.`];
+    return tip('warn', `${over} over par. Reset gives a clean slate.`);
   }
-  tip(t[0], t[1]);
+  if (d > prev) {
+    return tip('good', nextBound ? `Light reaches ring ${d}. Ring ${d + 1} is bound: turn ring ${d} to meet its gaps.` : `Light reaches ring ${d}. Next: ring ${d + 1}, ${gname(d)}.`);
+  }
+  if (d < prev) {
+    return tip('warn', partner >= 0 ? `Light fell back to ring ${d}. Rings ${ring + 1} and ${partner + 1} are chained.` : `Light fell back to ring ${d}. That ring was carrying it.`);
+  }
+  if (partner >= 0 && !run.chainTold) {
+    run.chainTold = true;
+    return tip('info', `Chained: rings ${ring + 1} and ${partner + 1} turn ${tw?.kind === 'mirror' ? 'the same way (mirror clasps)' : 'opposite ways'}.`);
+  }
+  if (run.stale >= 4) {
+    run.stale = 0;
+    if (d === 0) tip('info', 'Gate still sealed. Turn ring 1 until a dark cell sits under the arrow.');
+    else if (nextBound) tip('info', `Light stops at ring ${d}. Ring ${d + 1} is bound, so line ring ${d} up with its gaps.`);
+    else tip('info', `Light stops at ring ${d}. Ring ${d + 1} (${gname(d)}) is in the way.`);
+  }
 }
 
 let st: StateResponse | null = null;
@@ -91,12 +91,12 @@ document.addEventListener(
   },
   { once: true },
 );
-const audioLabel = (): string => ({ all: '♪ music', sfx: '♪ fx only', off: '✕ mute' })[getMode()];
 
 // ------------------------------------------------------------------ the asura banner
 function setAsura(idx: number): void {
   const a = A(idx);
   ($('portrait') as HTMLImageElement).src = `asuras/${a.letter}.jpg`;
+  ($('portrait') as HTMLImageElement).alt = a.name;
   document.documentElement.style.setProperty('--asura', a.color);
   board.asuraColor = a.color;
   const img = new Image();
@@ -105,24 +105,18 @@ function setAsura(idx: number): void {
   const n = $('aname');
   n.textContent = a.name;
   n.append(el('small', '', a.title));
-  $('ataunt').textContent = `"${a.taunt}"`;
 }
 function renderBanner(): void {
   if (!st) return;
   const b = st.boss;
   setAsura(b.idx);
-  ($('hp').firstElementChild as HTMLElement).style.width = `${Math.max(0, 100 - Math.min(100, (100 * b.dealt) / b.max))}%`;
-  $('hpt').replaceChildren(
-    el('span', '', b.broken ? 'SLAIN by the community' : `${st.players} warrior${st.players === 1 ? '' : 's'} fighting`),
-    el('span', '', `${Math.max(0, b.max - b.dealt)} / ${b.max} HP`),
-  );
+  const left = Math.max(0, 100 - Math.min(100, (100 * b.dealt) / b.max));
+  ($('hp').firstElementChild as HTMLElement).style.width = `${left}%`;
+  $('hp').setAttribute('aria-label', `${A(b.idx).name} has ${Math.round(left)} percent health left`);
+  $('hpt').replaceChildren(el('span', '', b.broken ? 'Slain' : `${st.players} fighting`), el('span', '', `${Math.max(0, b.max - b.dealt)} HP`));
   const sk = $('streak');
-  const streak = st.me.streak;
-  sk.textContent = streak > 0 ? `${streak}-day streak` : st.me.rank;
-  const tk = $('tokens');
-  tk.replaceChildren('Darshan ', el('b', '', String(st.me.tokens)));
-  tk.classList.toggle('hidden', !st.me.name);
-  $('mute').textContent = audioLabel();
+  sk.textContent = `${st.me.streak}-day streak`;
+  sk.classList.toggle('hidden', st.me.streak < 2);
 }
 function updateGuard(ring: number): void {
   const g = GUARDIANS[ring];
@@ -132,18 +126,17 @@ function updateGuard(ring: number): void {
   const b = el('b', '', g.name);
   b.style.color = g.edge;
   head.append(`Ring ${ring + 1} · `, b, `, ${g.epithet}`);
-  const lore = el('div', '', g.lore);
-  lore.style.cssText = 'display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;opacity:.85';
-  box.replaceChildren(head, lore);
+  box.replaceChildren(head);
 }
 
 // ------------------------------------------------------------------ shell
 function renderNav(): void {
   const nav = $('nav');
   nav.replaceChildren();
-  const labels: Array<[Tab, string]> = [['siege', 'Siege'], ['dex', 'Asuras'], ['forge', 'Forge'], ['hall', 'Hall'], ['guide', 'Lore']];
+  const labels: Array<[Tab, string]> = [['siege', 'Siege'], ['dex', 'Asuras'], ['forge', 'Forge'], ['hall', 'Hall'], ['guide', 'Guide']];
   for (const [t, label] of labels) {
     const b = el('button', tab === t ? 'on' : '', label);
+    if (tab === t) b.setAttribute('aria-current', 'page');
     b.addEventListener('click', () => {
       play('tap', 0.4);
       go(t);
@@ -159,10 +152,8 @@ function go(t: Tab): void {
   if (t === 'siege') {
     panel.classList.add('hidden');
     if (editor) leaveEditor();
-    if (run && !run.done) bgm('siege');
     return;
   }
-  bgm('siege');
   panel.classList.remove('hidden');
   panel.replaceChildren();
   panel.scrollTop = 0;
@@ -170,6 +161,50 @@ function go(t: Tab): void {
   else if (t === 'forge') void renderForge();
   else if (t === 'hall') renderHall();
   else renderGuide();
+}
+
+function toggleRow(label: string, on: boolean, set: (v: boolean) => void): HTMLElement {
+  const row = el('div', 'row');
+  const b = btn(on ? 'On' : 'Off', on ? 'on' : '', () => undefined);
+  b.setAttribute('role', 'switch');
+  b.setAttribute('aria-checked', String(on));
+  b.setAttribute('aria-label', label);
+  b.addEventListener('click', () => {
+    const v = b.getAttribute('aria-checked') !== 'true';
+    set(v);
+    b.setAttribute('aria-checked', String(v));
+    b.textContent = v ? 'On' : 'Off';
+    b.classList.toggle('on', v);
+  });
+  row.append(el('div', 'grow name', label), b);
+  return row;
+}
+function openOptions(): void {
+  const card = el('div', 'card');
+  card.append(el('h3', '', 'Options'));
+  card.append(
+    toggleRow('Music', isMusicOn(), setMusic),
+    toggleRow('Sound effects', isSfxOn(), setSfx),
+    toggleRow('Move tips', tipsOn, (v) => {
+      tipsOn = v;
+      try {
+        localStorage.setItem('cv-tips', v ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      if (!v) clearTip();
+    }),
+  );
+  const row = el('div', 'btns');
+  row.append(
+    btn('Replay tutorial', '', () => {
+      modal(null);
+      startTutorial(0);
+    }),
+    btn('Close', 'gold', () => modal(null)),
+  );
+  card.append(row);
+  modal(card);
 }
 
 // ------------------------------------------------------------------ playing
@@ -185,18 +220,22 @@ function setControls(): void {
   c.append(hb);
 }
 function startRun(kind: Kind, puzzle: Puzzle): void {
-  const plan = kind === 'daily' ? (st?.ambushes ?? [4, 9]) : kind === 'forged' ? [5] : [];
-  run = { kind, puzzle, off: puzzle.start.slice(), moves: [], t0: 0, hints: 0, parries: 0, done: false, ambush: 0, plan, depth: lightDepth(puzzle.open, puzzle.start), overNoted: false };
+  const plan = kind === 'daily' ? (st?.ambushes ?? [5]) : kind === 'forged' ? [5] : [];
+  run = {
+    kind, puzzle, off: puzzle.start.slice(), moves: [], t0: 0, hints: 0, parries: 0, done: false, ambush: 0, plan,
+    depth: lightDepth(puzzle.open, puzzle.start), stale: 0, chainTold: false, overNoted: false,
+  };
   board.mode = 'play';
   board.setPuzzle(puzzle, run.off);
   board.selected = 0;
+  clearTip();
   setControls();
   updateGuard(0);
   hud();
   if (kind !== 'tutorial') {
     bgm('siege');
-    if (tipsOn) tip('info', 'The gold light shows how far your path reaches. Tap the left or right side of a ring to push it.', 5200);
-  } else clearTip();
+    if (puzzle.twist) $('msg').textContent = `Twist: ${twistRule(puzzle.twist)}`;
+  }
 }
 function hud(): void {
   const h = $('hud');
@@ -214,20 +253,18 @@ function hud(): void {
 setInterval(() => {
   if (run && !run.done && tab === 'siege' && !editor) hud();
 }, 500);
-// idle taunts keep the asura present
-setInterval(() => {
-  if (!run || run.done || run.kind === 'tutorial' || tab !== 'siege' || editor || !st) return;
-  const a = A(st.boss.idx);
-  $('ataunt').textContent = `"${pickOne([a.taunt, `${a.name} circles the wheel...`, 'Your wall will fall.', 'Hurry, warrior.'])}"`;
-  board.shake(5);
-  play('roar', 0.18, 1.1);
-}, 26000);
-
 function turn(ring: number, dir: 1 | -1): void {
   if (!run || run.done || board.locked) return;
+  if (!legalMove(moveCode(ring, dir), run.puzzle.twist)) {
+    board.shake(4);
+    play('error', 0.3);
+    haptic(20);
+    toast(`Ring ${ring + 1} is bound and cannot turn. Turn the rings around it.`);
+    return;
+  }
   if (!run.t0) run.t0 = Date.now();
   const code = moveCode(ring, dir);
-  run.off = applyMove(run.off, run.puzzle.links, code);
+  run.off = applyMove(run.off, run.puzzle.links, code, run.puzzle.twist);
   run.moves.push(code);
   board.setOffsets(run.off);
   board.hint = null;
@@ -238,23 +275,20 @@ function turn(ring: number, dir: 1 | -1): void {
   play(pick('turn', 3), 0.55, 0.9 + Math.random() * 0.2);
   haptic(8);
   for (const [a, b] of run.puzzle.links) if (a === ring || b === ring) play('clasp', 0.25);
-  // sparks on the turning ring(s)
   const g = GUARDIANS[ring];
-  for (let s = 0; s < 3; s++) board.burstCell(ring, mod(Math.floor(Math.random() * 12), 12), g?.edge ?? '#ffd080', 3);
+  for (let s = 0; s < 3; s++) board.burstCell(ring, Math.floor(Math.random() * 12), g?.edge ?? '#ffd080', 3);
   hud();
   coach(ring, prevDepth);
-  const wasConnected = connected(run.puzzle.open, run.off);
-  if (wasConnected) void finish();
+  if (connected(run.puzzle.open, run.off)) void finish();
   else {
     const next = run.plan[run.ambush];
     if (next !== undefined && run.moves.length >= next) ambushStart();
-    if (run.moves.length >= 300) toast('Too many moves. Hit Reset for a fresh try.');
+    if (run.moves.length >= 300) toast('That is a lot of moves. Reset for a fresh try.');
   }
 }
 function undo(): void {
   if (!run || run.done || run.moves.length === 0) return;
   const last = run.moves[run.moves.length - 1] as number;
-  toast('Undo counts as a move');
   turn(moveRing(last), moveDir(inverseMove(last)));
 }
 function reset(): void {
@@ -262,6 +296,7 @@ function reset(): void {
   run.off = run.puzzle.start.slice();
   run.moves = [];
   run.depth = lightDepth(run.puzzle.open, run.off);
+  run.stale = 0;
   run.overNoted = false;
   board.setOffsets(run.off);
   board.hint = null;
@@ -277,11 +312,10 @@ async function hint(): Promise<void> {
       return void toast(out.error ?? 'No hint available.');
     }
     st.me.tokens = out.tokens ?? 0;
-    renderBanner();
     setControls();
-    if (run.hints === 0) toast('Hints keep you off the ranked board today.');
+    if (run.hints === 0) toast("Hints keep today's score off the ranked board.");
   }
-  const s = solve(run.puzzle.open, run.puzzle.links, run.off);
+  const s = solve(run.puzzle.open, run.puzzle.links, run.off, run.puzzle.twist);
   if (!s || s.first === null) return;
   play('hint', 0.5);
   board.hint = { ring: moveRing(s.first), dir: moveDir(s.first) };
@@ -290,42 +324,35 @@ async function hint(): Promise<void> {
   if (run.kind !== 'tutorial') run.hints++;
 }
 
-// ------------------------------------------------------------------ asura ambush: a tap-to-parry moment
+// ------------------------------------------------------------------ the ambush: one tap, once a siege
 function ambushStart(): void {
   if (!run || !st) return;
   const a = A(st.boss.idx);
   run.ambush++;
-  const sector = 1 + Math.floor(Math.random() * 11);
-  const ring = Math.floor(Math.random() * R);
-  board.target = { ring, sector, t0: performance.now(), dur: 2600 };
+  board.target = { ring: Math.floor(Math.random() * R), sector: 1 + Math.floor(Math.random() * 11), t0: performance.now(), dur: 2600 };
   play('conch', 0.7);
   bgm('raid');
   bg.flash(a.color);
   haptic(30);
-  alertBanner(`${a.name.toUpperCase()} STRIKES!`, 'Tap the red mark to parry', a.color);
-  $('ataunt').textContent = `"${a.taunt}"`;
+  alertBanner(`${a.name} strikes`, 'Tap the red mark', a.color);
   clearTimeout(ambushTimer);
   ambushTimer = window.setTimeout(() => {
     if (!board.target || !run || run.done) return;
     board.target = null;
     board.strike();
-    bg.flash('#ff2010');
     play('strike', 0.8);
     haptic(60);
-    toast(`${a.name} landed a blow. Your path is safe, but no bonus damage.`);
-    window.setTimeout(() => !run?.done && bgm('siege'), 4000);
+    window.setTimeout(() => !run?.done && bgm('siege'), 3500);
   }, 2600);
 }
 function parry(): void {
-  if (!run || !st) return;
+  if (!run) return;
   clearTimeout(ambushTimer);
   run.parries++;
   play('parry', 0.8);
   haptic(25);
   bg.flash('#ffe090');
   board.burstCore('#ffd070', 40);
-  board.shake(6);
-  toast(`Parried! +40 damage to ${A(st.boss.idx).name}`);
   window.setTimeout(() => !run?.done && bgm('siege'), 3000);
 }
 
@@ -334,9 +361,12 @@ async function finish(): Promise<void> {
   if (!run) return;
   const r = run;
   r.done = true;
+  clearTip();
   board.locked = true;
   board.target = null;
   clearTimeout(ambushTimer);
+  // a clear during an ambush must not leave the raid music running in the menus
+  if (r.kind !== 'tutorial') bgm('siege');
   board.startRoute(findRoute(r.puzzle.open, r.off));
   board.burstCore('#fff0b0', 50);
   bg.flash('#ffd878');
@@ -365,201 +395,311 @@ async function refresh(): Promise<void> {
   }
 }
 
-function timeLeft(): number {
-  return st ? Math.max(0, st.msToNext - (Date.now() - stAt)) : 0;
-}
-function factBox(): HTMLElement {
-  const f = el('div', 'fact');
-  f.append(el('span', '', 'Did you know'), pickOne(FACTS));
-  return f;
+const timeLeft = (): number => (st ? Math.max(0, st.msToNext - (Date.now() - stAt)) : 0);
+const joinedKey = (): string => `cv-joined-${st?.subreddit ?? ''}`;
+function hasJoined(): boolean {
+  try {
+    return localStorage.getItem(joinedKey()) === '1';
+  } catch {
+    return false;
+  }
 }
 
-function showResult(r: Run, res: unknown): void {
-  const stars = starsFor(r.moves.length, r.puzzle.par);
+/** everything one result card needs, from a fresh solve or from today's saved result */
+type ResultView = {
+  kind: Kind;
+  heading: string;
+  stars: number;
+  moves: number;
+  par: number;
+  hints: number;
+  parries: number;
+  trail: number[];
+  animate: boolean;
+  error?: string | undefined;
+  rank?: number | null | undefined;
+  streak?: number | undefined;
+  damage?: number | undefined;
+  boss?: StateResponse['boss'] | undefined;
+  newDex?: boolean | undefined;
+  rival?: StateResponse['rival'] | undefined;
+  own?: boolean | undefined;
+  forgedId?: string | undefined;
+  shared?: boolean | undefined;
+};
+
+function resultCard(v: ResultView): HTMLElement {
   const card = el('div', 'card');
-  const rr = res as (SolveResponse & Record<string, unknown>) | null;
-  if (rr && rr.ok === false) {
-    play('error', 0.3);
-    card.append(el('h3', '', 'The wall is open'), el('p', '', String(rr.error ?? 'Could not save your score.')));
-    card.append(factBox());
-    const row = el('div', 'btns');
-    row.append(btn('Close', '', closeResult(r)));
-    card.append(row);
-    return modal(card);
-  }
-  card.append(el('h3', '', 'Wall broken!'));
+  card.append(el('h3', '', v.heading));
+  if (v.error) card.append(el('p', '', v.error));
+
   const starRow = el('div', 'stars');
+  starRow.setAttribute('role', 'img');
+  starRow.setAttribute('aria-label', `${v.stars} of 3 stars`);
   for (let i = 0; i < 3; i++) starRow.append(el('span', '', '★'));
   card.append(starRow);
-  [0, 1, 2].forEach((i) => {
-    if (i < stars) {
-      window.setTimeout(() => {
-        starRow.children[i]?.classList.add('on');
-        play(`star${i}` as 'star0' | 'star1' | 'star2', 0.7);
-        haptic(12);
-      }, 350 + i * 380);
+  for (let i = 0; i < v.stars; i++) {
+    if (!v.animate) {
+      starRow.children[i]?.classList.add('on');
+      continue;
     }
-  });
-  card.append(el('p', '', `${r.moves.length} moves · par ${r.puzzle.par}${r.hints ? ` · ${r.hints} hint${r.hints > 1 ? 's' : ''} (unranked)` : ''}${r.parries ? ` · ${r.parries} parr${r.parries > 1 ? 'ies' : 'y'}` : ''}`));
+    window.setTimeout(() => {
+      starRow.children[i]?.classList.add('on');
+      play(`star${i}` as 'star0' | 'star1' | 'star2', 0.7);
+      haptic(12);
+    }, 350 + i * 380);
+  }
+  const facts: string[] = [`${v.moves} moves, par ${v.par}`];
+  if (v.hints) facts.push(`${v.hints} hint${v.hints > 1 ? 's' : ''}`);
+  if (v.parries) facts.push(`${v.parries} parried`);
+  card.append(el('p', '', facts.join(' · ')));
+  if (v.trail.length) {
+    const t = el('div', 'trail', trailText(v.trail));
+    t.setAttribute('aria-label', `How far the light reached after each of your ${v.trail.length} moves`);
+    card.append(t, el('div', 'trail-note', 'One square per move, coloured by how far the light reached.'));
+  }
 
-  if (r.kind === 'daily' && rr && st) {
-    const boss = rr.boss;
-    if (rr.me) st.me = rr.me;
-    if (boss) st.boss = boss;
-    renderBanner();
-    const pills = el('div');
-    if (rr.rank) pills.append(el('span', 'pill', `Rank #${rr.rank} today`));
-    if (rr.points) pills.append(el('span', 'pill', `+${rr.points} glory`));
-    if (rr.firstTime) pills.append(el('span', 'pill', '+1 Darshan token'));
-    if (rr.me && rr.me.streak > 1) pills.append(el('span', 'pill', `${rr.me.streak}-day streak`));
-    card.append(pills);
+  if (v.kind === 'daily' && st) {
+    const twist = twistLabel(st.puzzle.twist);
+    if (v.hints > 0) card.append(el('p', '', 'Hints keep this off the ranked board.'));
+    else if (v.rank) card.append(el('p', '', `Rank ${v.rank} today${v.streak && v.streak > 1 ? ` · ${v.streak}-day streak` : ''}${twist ? ` · ${twist}` : ''}`));
+
+    const boss = v.boss;
     if (boss) {
       const a = A(boss.idx);
-      if (rr.damage) card.append(el('p', '', `You wounded ${a.name} for ${rr.damage}.`));
-      else if (rr.firstTime === false && !rr.improved) card.append(el('p', '', 'Already counted today. Beat your best to climb.'));
+      if (v.damage) card.append(el('p', '', `${a.name} loses ${v.damage} HP.`));
+      else if (v.animate) card.append(el('p', '', 'Already counted today.'));
       const hp = el('div', 'mini-hp');
+      hp.setAttribute('role', 'img');
       const bar = el('i');
       hp.append(bar);
       card.append(hp);
-      window.setTimeout(() => (bar.style.width = `${Math.max(0, 100 - (100 * boss.dealt) / boss.max)}%`), 200);
-      bar.style.width = `${Math.max(0, 100 - (100 * Math.max(0, boss.dealt - (rr.damage ?? 0))) / boss.max)}%`;
+      const after = Math.max(0, 100 - (100 * boss.dealt) / boss.max);
+      hp.setAttribute('aria-label', `${a.name} has ${Math.round(after)} percent health left`);
+      if (v.animate && v.damage) {
+        bar.style.width = `${Math.max(0, 100 - (100 * Math.max(0, boss.dealt - v.damage)) / boss.max)}%`;
+        window.setTimeout(() => (bar.style.width = `${after}%`), 200);
+      } else bar.style.width = `${after}%`;
       if (boss.broken) {
-        card.append(el('p', '', `${a.name} is SLAIN. The whole subreddit did this.`));
-        window.setTimeout(() => {
-          play('slain', 0.9);
-          bg.flash('#ffd060');
-        }, 1400);
+        card.append(el('p', '', `${a.name} is slain, for everyone.`));
+        if (v.animate) window.setTimeout(() => play('slain', 0.9), 1400);
       }
-      if (rr.newDex) {
+      if (v.newDex) {
         const dx = el('div', 'reveal');
         const im = el('img', 'big-portrait') as HTMLImageElement;
         im.src = `asuras/${a.letter}.jpg`;
-        dx.append(el('div', 'pill', 'New in your Asura Dex'), im, el('div', '', a.name));
+        im.alt = a.name;
+        dx.append(el('div', 'pill', 'Added to your Dex'), im);
         const f = el('div', 'fact');
-        f.append(el('span', '', 'Secret unlocked'), a.fact);
+        f.append(a.fact);
         dx.append(f);
         card.append(dx);
-      } else card.append(factBox());
+      }
     }
-    if (rr.rival && rr.rank !== 1 && r.hints === 0) {
-      card.append(el('div', 'rival', `Next rival: u/${rr.rival.name} (rank ${rr.rival.rank}, ${rr.rival.moves} moves). ${r.moves.length - rr.rival.moves > 0 ? `Beat them by ${r.moves.length - rr.rival.moves} move${r.moves.length - rr.rival.moves > 1 ? 's' : ''} to pass.` : 'Match their moves with a faster time to pass.'}`));
-    } else if (rr.rank === 1) card.append(el('div', 'rival', 'You lead the board today. Hold on until midnight UTC.'));
-    else if (r.hints > 0) card.append(el('div', 'rival', 'Hints keep you off the ranked board. Replay hint-free to enter it.'));
-    // tomorrow teaser + countdown
-    const tom = el('div', 'row');
-    const timg = el('img') as HTMLImageElement;
-    timg.src = `asuras/${A(st.tomorrow).letter}.jpg`;
-    timg.style.filter = 'brightness(0.14) contrast(1.3) saturate(0.4)';
-    const tg = el('div', 'grow');
-    const cd = el('small', '', `in ${fmtCountdown(timeLeft())}`);
-    tg.append(el('div', 'name', 'Tomorrow: ??? raids the wheel'), cd);
-    tom.append(timg, tg);
-    card.append(tom);
+
+    if (!v.hints && v.rival && v.rank !== 1) {
+      const gap = v.moves - v.rival.moves;
+      card.append(el('div', 'rival', `u/${v.rival.name} is ahead at ${v.rival.moves} moves${gap > 0 ? `. ${gap} fewer passes them.` : '.'}`));
+    }
+    const cd = el('p', 'quiet', `Next raid in ${fmtCountdown(timeLeft())}`);
+    card.append(cd);
     const tick = window.setInterval(() => {
-      if ($('modal').classList.contains('hidden')) return clearInterval(tick);
-      cd.textContent = `in ${fmtCountdown(timeLeft())}`;
+      if (!cd.isConnected || $('modal').classList.contains('hidden')) return clearInterval(tick);
+      cd.textContent = `Next raid in ${fmtCountdown(timeLeft())}`;
     }, 1000);
   }
-  if (r.kind === 'forged' && rr) {
-    if (rr.damage) card.append(el('p', '', `The asura takes ${String(rr.damage)}.`));
-    if (rr.own) card.append(el('p', '', 'Your own Vyuh: no score, no vote.'));
-    card.append(factBox());
-  }
+
+  if (v.kind === 'forged' && v.own) card.append(el('p', 'quiet', 'Your own Vyuh: no score, no vote.'));
+
   const row = el('div', 'btns');
-  if (r.kind === 'daily') {
-    row.append(
-      btn('Share result', 'gold', async () => {
-        const out = await api<{ ok: boolean; error?: string; already?: boolean }>('/api/share', {});
-        toast(out.ok ? (out.already ? 'Already shared today.' : 'Posted to the thread.') : (out.error ?? 'Could not share.'));
-      }),
-      btn('Asura Dex', '', () => {
-        modal(null);
-        go('dex');
-      }),
-      btn('Forge', '', () => {
-        modal(null);
-        go('forge');
-        openEditor();
-      }),
-    );
+  if (v.kind === 'daily' && !v.error) {
+    const share = btn(v.shared ? 'Shared' : 'Share', '', () => {
+      share.disabled = true;
+      void api<{ ok: boolean; error?: string; already?: boolean }>('/api/share', {}).then((out) => {
+        if (out.ok) {
+          share.textContent = 'Shared';
+          if (st?.mine) st.mine.shared = true;
+          toast(out.already ? 'Already shared.' : 'Posted to the thread.');
+        } else {
+          share.disabled = false;
+          toast(out.error ?? 'Could not share.');
+        }
+      });
+    });
+    share.disabled = !!v.shared;
+    row.append(share);
+    if (st?.subreddit && !hasJoined()) {
+      const sub = st.subreddit;
+      const join = btn(`Join r/${sub}`, '', () => {
+        join.disabled = true;
+        void api<{ ok: boolean; error?: string }>('/api/subscribe', {}).then((out) => {
+          if (out.ok) {
+            join.textContent = 'Joined';
+            try {
+              localStorage.setItem(joinedKey(), '1');
+            } catch {
+              /* storage can be unavailable */
+            }
+            toast(`Joined r/${sub}. A new raid lands at midnight UTC.`);
+          } else {
+            join.disabled = false;
+            toast(out.error ?? 'Could not join.');
+          }
+        });
+      });
+      row.append(join);
+    }
   }
-  if (r.kind === 'forged' && !(rr && rr.own)) {
-    row.append(btn('▲ Worthy', 'gold', () => void vote(r.puzzle.id, 1)), btn('▼ Weak', '', () => void vote(r.puzzle.id, -1)));
+  if (v.kind === 'forged' && !v.own && !v.error && v.forgedId) {
+    const id = v.forgedId;
+    row.append(btn('Good', '', () => void vote(id, 1)), btn('Weak', '', () => void vote(id, -1)));
   }
-  row.append(btn('Close', '', closeResult(r)));
+  row.append(btn('Done', 'gold', closeResult(v.kind)));
   card.append(row);
-  modal(card);
+  return card;
 }
-const closeResult = (r: Run) => () => {
-  modal(null);
-  if (r.kind === 'forged') go('forge');
-  else {
-    board.locked = false;
-    board.route = null;
-    startRun('daily', st?.puzzle ?? r.puzzle);
-    $('msg').textContent = 'Replay for a better score, or check the Hall.';
+
+function showResult(r: Run, res: unknown): void {
+  const rr = res as (SolveResponse & { own?: boolean }) | null;
+  const failed = !!rr && rr.ok === false;
+  if (failed) play('error', 0.3);
+  if (r.kind === 'daily' && rr && !failed && st) {
+    if (rr.me) st.me = rr.me;
+    if (rr.boss) st.boss = rr.boss;
+    renderBanner();
   }
+  if (r.kind === 'forged' && !failed && st?.featured && st.featured.id === r.puzzle.id) st.featured.solved = true;
+  modal(
+    resultCard({
+      kind: r.kind,
+      heading: 'Cleared',
+      stars: rr?.stars ?? starsFor(r.moves.length, r.puzzle.par),
+      moves: r.moves.length,
+      par: r.puzzle.par,
+      hints: r.hints,
+      parries: r.parries,
+      trail: depthTrail(r.puzzle, r.moves),
+      animate: true,
+      error: failed ? String(rr?.error ?? 'Your score could not be saved.') : undefined,
+      rank: rr?.rank,
+      streak: rr?.me?.streak,
+      damage: rr?.damage,
+      boss: r.kind === 'daily' ? rr?.boss : undefined,
+      newDex: rr?.newDex,
+      rival: rr?.rival,
+      own: rr?.own,
+      forgedId: r.puzzle.id,
+      shared: false,
+    }),
+  );
+}
+
+/** today's saved result, for players who already cleared the siege */
+function openSummary(): void {
+  if (!st?.mine) return;
+  const m = st.mine;
+  modal(
+    resultCard({
+      kind: 'daily',
+      heading: `Siege #${st.day} · ${dayLabel(st.day)}`,
+      stars: m.stars,
+      moves: m.moves,
+      par: st.puzzle.par,
+      hints: m.hints,
+      parries: m.parries ?? 0,
+      trail: m.trail ?? [],
+      animate: false,
+      rank: st.myRank,
+      streak: st.me.streak,
+      boss: st.boss,
+      rival: st.rival,
+      shared: !!m.shared,
+    }),
+  );
+}
+
+/** after a clear the wheel is ready to play again straight away */
+const closeResult = (kind: Kind) => () => {
+  modal(null);
+  if (kind === 'forged') return go('forge');
+  board.locked = false;
+  board.route = null;
+  if (st) startRun('daily', st.puzzle);
+  bestLine();
 };
+
+/** "Your best today: 9 moves · Result · Forge of the Day" under a replayable wheel */
+function bestLine(): void {
+  const m = $('msg');
+  const best = st?.mine;
+  if (!best) return;
+  m.replaceChildren(`Your best today: ${best.moves} moves `);
+  const res = el('button', 'link', 'Result');
+  res.addEventListener('click', openSummary);
+  m.append(res);
+  const f = st?.featured;
+  if (f && !f.mine && !f.solved) {
+    const fd = el('button', 'link', 'Forge of the Day');
+    fd.addEventListener('click', () => void playForged(f.id));
+    m.append(fd);
+  }
+}
 async function vote(id: string, v: 1 | -1): Promise<void> {
   const o = await api<{ ok: boolean; error?: string }>('/api/forge/vote', { id, v });
   toast(o.ok ? 'Vote counted.' : (o.error ?? 'Could not vote.'));
 }
 
-// ------------------------------------------------------------------ story + tutorial
-const STORY = [
-  ['The Thirteenth Day', 'On the thirteenth day at Kurukshetra, Drona arranges the Chakravyuh: a wheel of warriors that turns and closes around anyone who enters.'],
-  ['The Boy Who Knew Half', 'Young Abhimanyu knows the way in, but not the way out. The guardians of the five rings will not let him pass. You must turn their rings until a path opens to the core.'],
-  ['The Asuras Come', 'The asuras of the old stories have joined the siege. One raids the wheel every day. Break the wall, wound the asura, and fight it together with everyone here.'],
-];
-let slide = 0;
+// ------------------------------------------------------------------ first run
 function showStory(): void {
   bgm('legend');
-  const s = STORY[slide];
-  if (!s) return startTutorial(0);
   const card = el('div', 'card');
-  card.append(el('h3', '', s[0] ?? ''), el('p', '', s[1] ?? ''));
-  const dots = el('div');
-  STORY.forEach((_, i) => dots.append(el('span', 'pill', i === slide ? '●' : '○')));
-  card.append(dots);
-  const row = el('div', 'btns');
-  row.append(
-    btn(slide === STORY.length - 1 ? 'Begin training' : 'Next', 'gold', () => {
-      play('bell', 0.5);
-      slide++;
-      showStory();
-    }),
+  card.append(
+    el('h3', '', 'The thirteenth day'),
+    el('p', '', 'Drona has closed the Chakravyuh around Abhimanyu. Five rings, five guardians. Turn the rings until a path opens to the core.'),
+    el('p', '', 'Each day an asura raids the wheel. Every clear wounds it, for everyone.'),
   );
+  const row = el('div', 'btns');
+  row.append(btn('Skip', '', () => skipTutorial()), btn('Show me', 'gold', () => startTutorial(0)));
   card.append(row);
   modal(card);
 }
 const TUT = [
-  'Turn the rings so the lit gold path runs from the Gate (top) to the glowing core. Drag a ring, or tap its left or right side to push that side down.',
-  'Teal clasps chain two rings: turn one and its neighbour turns the other way. Plan for it.',
-  'Two chains this time. Fewer moves earn more stars. Use Hint if stuck.',
+  'Drag a ring, or tap its left or right side, until gold light runs from the Gate to the core.',
+  'Teal clasps chain two rings. Turning one turns the other the opposite way.',
+  'Fewer moves, more stars. Use Hint if you are stuck.',
 ];
 let tutStep = 0;
+function setLesson(step: number): void {
+  const m = $('msg');
+  m.replaceChildren(`${step + 1}/3  ${TUT[step] ?? ''} `);
+  const skip = el('button', 'link', 'Skip');
+  skip.addEventListener('click', skipTutorial);
+  m.append(skip);
+}
 function startTutorial(step = 0): void {
   tutStep = step;
   go('siege');
   modal(null);
   startRun('tutorial', tutorialPuzzle(step as 0 | 1 | 2));
   bgm('siege');
-  $('msg').textContent = `Lesson ${step + 1}/3: ${TUT[step] ?? ''}`;
+  setLesson(step);
+}
+function skipTutorial(): void {
+  void api('/api/tutorial/done', {});
+  if (st) st.me.tutorialDone = true;
+  beginDaily();
 }
 function tutorialNext(): void {
   if (tutStep < 2) {
-    toast('Well turned!');
     play('bell', 0.5);
-    startTutorial(tutStep + 1);
-    return;
+    return startTutorial(tutStep + 1);
   }
-  $('msg').textContent = '';
   void api('/api/tutorial/done', {});
   if (st) st.me.tutorialDone = true;
   const card = el('div', 'card');
-  card.append(el('h3', '', 'You are ready'), el('p', '', "Today's siege awaits. Every clear wounds the raiding asura and climbs the board."));
+  card.append(el('h3', '', 'Ready'), el('p', '', "Today's siege is waiting."));
   const bb = el('div', 'btns');
-  bb.append(btn('Begin the siege', 'gold', beginDaily));
+  bb.append(btn('Begin', 'gold', beginDaily));
   card.append(bb);
   modal(card);
 }
@@ -569,10 +709,18 @@ function beginDaily(): void {
   if (!st) return;
   go('siege');
   startRun('daily', st.puzzle);
-  const a = A(st.boss.idx);
-  alertBanner(`${a.name.toUpperCase()}`, `${a.title} raids the wheel`, a.color);
-  play('gong', 0.5);
-  if (st.mine) $('msg').textContent = `Cleared in ${st.mine.moves} moves ${'★'.repeat(st.mine.stars)}. Beat it to climb.`;
+  if (st.mine) {
+    // returning players see where they stand first, then can play on
+    bestLine();
+    openSummary();
+    return;
+  }
+  // twist days announce the rule change as the raider arrives
+  if (st.puzzle.twist) {
+    const a = A(st.boss.idx);
+    alertBanner(a.name, twistLabel(st.puzzle.twist), a.color);
+    play('gong', 0.5);
+  }
 }
 
 // ------------------------------------------------------------------ the Asura Dex
@@ -586,14 +734,16 @@ function renderDex(): void {
   if (!st) return;
   const met = ASURAS.filter((_, i) => (st!.me.dex >> i) & 1).length;
   const slain = ASURAS.filter((_, i) => (st!.me.kills >> i) & 1).length;
-  p.append(el('h2', '', 'Asura Dex'), el('p', '', `Met ${met}/25 · Slain with the community ${slain}/25. One asura raids each day, in a fixed 25-day cycle. Clear its siege to add it.`));
+  p.append(el('h2', '', 'Asuras'), el('p', 'quiet', `Met ${met} of 25 · Slain ${slain}`));
   const grid = el('div', 'dex');
   ASURAS.forEach((a, i) => {
     const isMet = ((st!.me.dex >> i) & 1) === 1;
     const isKill = ((st!.me.kills >> i) & 1) === 1;
     const c = el('button', `dcard ${isMet ? 'met' : 'locked'} ${isKill ? 'slain' : ''} ${i === st!.boss.idx ? 'today' : ''}`);
+    c.setAttribute('aria-label', isMet ? `${a.name}${isKill ? ', slain' : ''}` : 'Unmet asura');
     const im = el('img') as HTMLImageElement;
     im.src = `asuras/${a.letter}.jpg`;
+    im.alt = '';
     im.loading = 'lazy';
     c.append(im, el('i', '', isMet ? a.name : '???'));
     if (isKill) c.append(el('b', '', '✦'));
@@ -613,22 +763,24 @@ function showAsura(i: number): void {
   card.style.setProperty('--asura', a.color);
   const im = el('img', 'big-portrait') as HTMLImageElement;
   im.src = `asuras/${a.letter}.jpg`;
+  im.alt = isMet ? a.name : '';
   if (!isMet) im.style.filter = 'brightness(0.14) contrast(1.3) saturate(0.4)';
-  card.append(im, el('h3', '', isMet ? a.name : '???'), el('p', '', isMet ? a.title : 'An unknown raider'));
+  card.append(im, el('h3', '', isMet ? a.name : '???'), el('p', 'quiet', isMet ? a.title : 'Not met yet'));
   const d = daysUntil(i);
   const badges = el('div');
   badges.append(el('span', 'pill', d === 0 ? 'Raiding today' : `Returns in ${d} day${d > 1 ? 's' : ''}`));
-  if (isMet) badges.append(el('span', 'pill', 'Met'));
   if (isKill) badges.append(el('span', 'pill', 'Slain ✦'));
   if (a.original) badges.append(el('span', 'pill', 'Original'));
+  const tk = twistKindForAsura(i);
+  if (tk !== 'none') badges.append(el('span', 'pill', TWIST_NAMES[tk]));
   card.append(badges);
   if (isMet) {
     const f = el('div', 'fact');
-    f.append(el('span', '', 'Secret'), a.fact);
-    card.append(f, el('p', '', `"${a.taunt}"`));
-  } else card.append(el('p', '', 'Clear the siege on its raid day to learn its secret.'));
+    f.append(a.fact);
+    card.append(f);
+  }
   const row = el('div', 'btns');
-  row.append(btn('Close', '', () => modal(null)));
+  row.append(btn('Close', 'gold', () => modal(null)));
   card.append(row);
   modal(card);
 }
@@ -636,30 +788,44 @@ function showAsura(i: number): void {
 // ------------------------------------------------------------------ forge: list + editor
 async function renderForge(sort: 'top' | 'new' = 'top'): Promise<void> {
   const p = $('panel');
-  p.replaceChildren(el('h2', '', 'The Forge'), el('p', '', 'Community-made Vyuhs, each stamped with an asura sigil. Clear one, then vote on it. The best forgers reach the Hall.'));
+  p.replaceChildren(el('h2', '', 'Forge'));
   const bar = el('div', 'seg');
   bar.append(
-    btn('Forge a Vyuh', 'gold', () => openEditor()),
+    btn('New Vyuh', 'gold', () => openEditor()),
     btn('Top', sort === 'top' ? 'on' : '', () => void renderForge('top')),
-    btn('New', sort === 'new' ? 'on' : '', () => void renderForge('new')),
+    btn('Newest', sort === 'new' ? 'on' : '', () => void renderForge('new')),
   );
   p.append(bar);
+  const f = st?.featured;
+  if (f) {
+    const box = el('div', 'featured');
+    const g = el('div', 'grow');
+    g.append(
+      el('div', 'tag', 'Forge of the Day'),
+      el('div', 'name', `${FORMATIONS[f.title] ?? 'Vyuh'} by u/${f.creator}`),
+      el('small', '', `par ${f.par} · ${f.solves} cleared · clears today hit the raider harder`),
+    );
+    const im = el('img') as HTMLImageElement;
+    im.src = `asuras/${SIGILS[f.sigil] ?? 'A'}.jpg`;
+    im.alt = '';
+    box.append(im, g, btn(f.mine ? 'View' : f.solved ? 'Replay' : 'Play', 'gold', () => void playForged(f.id)));
+    p.append(box);
+  }
   const list = el('div');
-  list.append(el('p', '', 'Loading…'));
   p.append(list);
   const out = await api<{ items?: ForgedMeta[] }>(`/api/forge/list?sort=${sort}`);
-  list.replaceChildren();
   const items = out.items ?? [];
-  if (!items.length) list.append(el('p', '', 'Nothing forged yet. Be the first.'));
+  if (!items.length) list.append(el('p', 'quiet', 'No Vyuhs yet. Build the first one.'));
   for (const f of items) {
     const row = el('div', 'row');
     const g = el('div', 'grow');
     g.append(
       el('div', 'name', `${FORMATIONS[f.title] ?? 'Vyuh'} by u/${f.creator}`),
-      el('small', '', `par ${f.par} · ${f.links} chain${f.links === 1 ? '' : 's'} · ${f.solves} cleared · +${f.up}/-${f.down}${f.solved ? ' · cleared' : ''}`),
+      el('small', '', `par ${f.par} · ${f.solves} cleared · +${f.up} −${f.down}${f.solved ? ' · done' : ''}`),
     );
     const im = el('img') as HTMLImageElement;
     im.src = `asuras/${SIGILS[f.sigil] ?? 'A'}.jpg`;
+    im.alt = '';
     row.append(im, g, btn(f.mine ? 'View' : 'Play', 'gold', () => void playForged(f.id)));
     list.append(row);
   }
@@ -669,7 +835,7 @@ async function playForged(id: string): Promise<void> {
   if (!out.ok || !out.puzzle) return void toast(out.error ?? 'Could not load that Vyuh.');
   go('siege');
   startRun('forged', out.puzzle);
-  $('msg').textContent = `Forged by u/${out.puzzle.creator ?? '?'}. Clear it, then judge it.`;
+  $('msg').textContent = `By u/${out.puzzle.creator ?? '?'}`;
 }
 function starterOpen(): number[] {
   return [0, 1, 2, 3, 4].map((r) => (1 | (1 << ((r * 3 + 4) % 12)) | (1 << ((r * 5 + 7) % 12))) & 0xfff);
@@ -684,6 +850,7 @@ function openEditor(): void {
   renderNav();
   $('panel').classList.add('hidden');
   run = null;
+  clearTip();
   board.mode = 'edit';
   board.setPuzzle(editor.puzzle, [0, 0, 0, 0, 0]);
   $('guard').replaceChildren();
@@ -693,7 +860,7 @@ function openEditor(): void {
     play('tap', 0.4);
     renderEditor();
   };
-  $('msg').textContent = 'Tap cells to carve open floor (dark) or raise walls. Keep a route from the gate to the core.';
+  $('msg').textContent = 'Tap a cell to open or close it. Keep a route from the Gate to the core.';
   renderEditor();
 }
 function leaveEditor(): void {
@@ -708,7 +875,7 @@ function renderEditor(): void {
   const e = editor;
   const total = e.puzzle.open.reduce((n, m) => n + popcount(m), 0);
   const ok = connected(e.puzzle.open, [0, 0, 0, 0, 0]) && ((e.puzzle.open[0] ?? 0) & 1) === 1;
-  $('hud').replaceChildren(el('span', '', `Open cells ${total}/34`), el('span', '', ok ? 'Route: yes' : 'Route: none'));
+  $('hud').replaceChildren(el('span', '', `Open ${total}/34`), el('span', '', ok ? 'Route found' : 'No route yet'));
   const c = $('controls');
   c.replaceChildren();
   const add = (...kids: HTMLElement[]) => kids.forEach((k) => c.append(k));
@@ -716,7 +883,7 @@ function renderEditor(): void {
     btn('◀', '', () => { e.puzzle.title = mod(e.puzzle.title - 1, FORMATIONS.length); renderEditor(); }),
     btn(FORMATIONS[e.puzzle.title] ?? '', '', () => undefined),
     btn('▶', '', () => { e.puzzle.title = mod(e.puzzle.title + 1, FORMATIONS.length); renderEditor(); }),
-    btn(`Sigil: ${A(e.puzzle.sigil).name}`, '', () => { e.puzzle.sigil = mod(e.puzzle.sigil + 1, ASURAS.length); renderEditor(); }),
+    btn(`Sigil ${A(e.puzzle.sigil).name}`, '', () => { e.puzzle.sigil = mod(e.puzzle.sigil + 1, ASURAS.length); renderEditor(); }),
   );
   for (let a = 0; a < R - 1; a++) {
     const on = e.links.some((l) => l[0] === a);
@@ -730,7 +897,7 @@ function renderEditor(): void {
   }
   add(
     btn(`Scramble ${e.scramble}`, '', () => { e.scramble = e.scramble >= 18 ? 6 : e.scramble + 2; renderEditor(); }),
-    btn('Reset', '', () => { e.puzzle.open = starterOpen(); renderEditor(); }),
+    btn('Clear', '', () => { e.puzzle.open = starterOpen(); renderEditor(); }),
     btn('Publish', 'gold', () => void publish()),
     btn('Cancel', '', () => go('forge')),
   );
@@ -744,15 +911,15 @@ async function publish(): Promise<void> {
   const out = await api<{ ok: boolean; id?: string; par?: number; error?: string }>('/api/forge/create', input);
   if (!out.ok) return void toast(out.error ?? 'The forge refused it.');
   play('victory', 0.6);
-  toast(`Forged! Par ${out.par ?? v.puzzle.par}. Others can now try it.`);
+  toast(`Published. Par ${out.par ?? v.puzzle.par}.`);
   editor = null;
   board.mode = 'play';
   go('forge');
 }
 
-// ------------------------------------------------------------------ hall of fame
+// ------------------------------------------------------------------ hall
 function scoreRows(p: HTMLElement, rows: Array<{ name: string; score: number }>, unit: string, me: string | null): void {
-  if (!rows.length) p.append(el('p', '', 'Nobody yet. Be the first.'));
+  if (!rows.length) p.append(el('p', 'quiet', 'Nobody yet.'));
   rows.forEach((r, i) => {
     const row = el('div', `row ${me && r.name.toLowerCase() === me.toLowerCase() ? 'me' : ''}`);
     const g = el('div', 'grow');
@@ -765,10 +932,10 @@ function renderHall(): void {
   const p = $('panel');
   if (!st) return;
   const me = st.me.name;
-  p.append(el('h2', '', 'Hall of Warriors'));
+  p.append(el('h2', '', 'Hall'));
   const seg = el('div', 'seg');
   (['today', 'week', 'legends', 'forgers'] as const).forEach((t) =>
-    seg.append(btn({ today: 'Today', week: 'Week', legends: 'Legends', forgers: 'Forgers' }[t], hallTab === t ? 'on' : '', () => {
+    seg.append(btn({ today: 'Today', week: 'Week', legends: 'All time', forgers: 'Forgers' }[t], hallTab === t ? 'on' : '', () => {
       hallTab = t;
       p.replaceChildren();
       renderHall();
@@ -776,8 +943,7 @@ function renderHall(): void {
   );
   p.append(seg);
   if (hallTab === 'today') {
-    p.append(el('p', '', `${st.players} warrior${st.players === 1 ? '' : 's'} on today's board. Fewest moves, then fastest.`));
-    if (st.rival && st.myRank !== 1) p.append(el('div', 'rival', st.myRank ? `Chase u/${st.rival.name}: rank ${st.rival.rank}, ${st.rival.moves} moves.` : `Target to beat: u/${st.rival.name} cleared it in ${st.rival.moves} moves.`));
+    if (st.rival && st.myRank !== 1) p.append(el('div', 'rival', st.myRank ? `Chase u/${st.rival.name}: ${st.rival.moves} moves.` : `To beat: u/${st.rival.name}, ${st.rival.moves} moves.`));
     st.board.forEach((r, i) => {
       const row = el('div', `row ${me && r.name.toLowerCase() === me.toLowerCase() ? 'me' : ''}`);
       const g = el('div', 'grow');
@@ -785,38 +951,37 @@ function renderHall(): void {
       row.append(el('div', 'pos', String(i + 1)), g, el('div', '', '★'.repeat(r.stars)));
       p.append(row);
     });
-    if (!st.board.length) p.append(el('p', '', "Nobody has broken today's wall yet. Be first."));
-    if (st.myRank) p.append(el('p', '', `Your rank: #${st.myRank}`));
+    if (!st.board.length) p.append(el('p', 'quiet', 'Nobody has cleared today yet.'));
+    if (st.myRank) p.append(el('p', 'quiet', `You are rank ${st.myRank} of ${st.players}.`));
   } else if (hallTab === 'week') {
-    p.append(el('p', '', `Glory earned this week: stars, hint-free clears, parries and streaks all count. Yours: ${Math.round(st.myWeekly)}.`));
-    scoreRows(p, st.weekly, 'glory', me);
-  } else if (hallTab === 'legends') {
-    p.append(el('p', '', 'All-time glory. These warriors never miss a siege.'));
-    scoreRows(p, st.legends, 'glory', me);
-  } else {
-    p.append(el('p', '', 'Forgers ranked by how many warriors cleared their Vyuhs.'));
-    scoreRows(p, st.hall, 'clears', me);
-  }
-  p.append(el('h2', '', "Today's raiders"));
-  if (!st.boss.top.length) p.append(el('p', '', 'The asura is untouched.'));
-  st.boss.top.forEach((b) => {
-    const row = el('div', 'row');
-    row.append(el('div', 'grow name', `u/${b.name}`), el('div', '', `${b.dmg} dmg`));
-    p.append(row);
-  });
+    scoreRows(p, st.weekly, 'pts', me);
+    if (me) p.append(el('p', 'quiet', `Your week: ${Math.round(st.myWeekly)} pts`));
+  } else if (hallTab === 'legends') scoreRows(p, st.legends, 'pts', me);
+  else scoreRows(p, st.hall, 'clears', me);
 }
-
-// ------------------------------------------------------------------ lore
+// ------------------------------------------------------------------ guide
 function renderGuide(): void {
   const p = $('panel');
-  p.append(
-    el('h2', '', 'How to break the wall'),
-    el('p', '', 'Dark cells are open floor; lettered cells are wall. Drag a ring, or tap its left or right side to push that side down, until a gold path joins the Gate at the top to the glowing core.'),
-    el('p', '', 'Teal clasps chain two rings: turning one turns the other the opposite way.'),
-    el('p', '', 'Fewer moves earn more stars. Hints cost a Darshan token (you earn one per daily clear) and keep you off the ranked board.'),
-    el('p', '', 'Asura ambush: partway through, the raider strikes. Tap the red mark in time to parry and deal bonus damage.'),
-  );
-  p.append(el('h2', '', 'The five guardians'));
+  p.append(el('h2', '', 'How it works'));
+  const rules = [
+    'Open a path from the Gate at the top to the core. Dark cells are open, lettered cells are wall.',
+    'Drag a ring, or tap its left or right side.',
+    'Teal clasps chain two rings: they turn opposite ways.',
+    'Fewer moves, more stars. A hint costs one token; you earn one per daily clear.',
+    'Each day one asura raids the wheel. Your clear wounds it for everyone.',
+  ];
+  const ul = el('ul');
+  rules.forEach((t) => ul.append(el('li', '', t)));
+  p.append(ul, el('h2', '', 'Asura twists'));
+  const tw = [
+    'Most raiders bend one rule for their day. It shows on the post, the wheel and when you start.',
+    'Bound ring: one ring is frozen. Line the others up around its gaps.',
+    'Heavy ring: one ring moves two sectors per turn.',
+    'Mirror clasps: chained rings turn the same way. Mirrored clasps glow gold.',
+  ];
+  const ul2 = el('ul');
+  tw.forEach((t) => ul2.append(el('li', '', t)));
+  p.append(ul2, el('h2', '', 'The five guardians'));
   GUARDIANS.forEach((g, i) => {
     const row = el('div', 'row');
     const dot = el('div', 'sig', String(i + 1));
@@ -828,17 +993,14 @@ function renderGuide(): void {
     row.append(dot, body);
     p.append(row);
   });
-  p.append(el('h2', '', 'Did you know'));
-  const fb = el('div');
-  const showFact = () => fb.replaceChildren(factBox());
-  showFact();
-  p.append(fb, btn('Another fact', 'gold', () => { play('tap', 0.4); showFact(); }), el('p', '', ''));
-  p.append(btn('Replay the story and tutorial', '', () => { slide = 0; go('siege'); showStory(); }));
+  const f = el('div', 'fact');
+  f.append(pickOne(FACTS));
+  p.append(f);
 }
 
-// ------------------------------------------------------------------ keyboard, sound toggle, boot
+// ------------------------------------------------------------------ keyboard + boot
 window.addEventListener('keydown', (e) => {
-  if (!run || run.done || editor) return;
+  if (!run || run.done || editor || !$('modal').classList.contains('hidden')) return;
   if (e.key === 'ArrowUp') board.selected = Math.max(0, board.selected - 1);
   else if (e.key === 'ArrowDown') board.selected = Math.min(R - 1, board.selected + 1);
   else if (e.key === 'ArrowLeft') turn(board.selected, -1);
@@ -848,30 +1010,10 @@ window.addEventListener('keydown', (e) => {
   else if (e.key === 'u') undo();
   updateGuard(board.selected);
 });
-function renderTipsBtn(): void {
-  const b = $('tipsbtn');
-  b.setAttribute('aria-pressed', String(tipsOn));
-  b.textContent = tipsOn ? 'Tips on' : 'Tips off';
-}
-renderTipsBtn();
-$('tipsbtn').addEventListener('click', () => {
-  tipsOn = !tipsOn;
-  try {
-    localStorage.setItem('cv-tips', tipsOn ? '1' : '0');
-  } catch {
-    /* ignore */
-  }
-  if (!tipsOn) clearTip();
-  renderTipsBtn();
-});
-$('mute').addEventListener('click', () => {
-  cycleMode();
-  $('mute').textContent = audioLabel();
-});
+$('opts').addEventListener('click', openOptions);
 
 async function boot(): Promise<void> {
   renderNav();
-  $('mute').textContent = audioLabel();
   const s = await api<StateResponse & { ok?: boolean }>('/api/state');
   if (!s || !s.puzzle) {
     $('msg').textContent = "Could not load today's siege. Close and reopen the post.";
@@ -880,9 +1022,7 @@ async function boot(): Promise<void> {
   st = s;
   stAt = Date.now();
   renderBanner();
-  if (!s.me.tutorialDone) {
-    slide = 0;
-    showStory();
-  } else beginDaily();
+  if (!s.me.tutorialDone) showStory();
+  else beginDaily();
 }
 void boot();

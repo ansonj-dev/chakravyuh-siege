@@ -1,7 +1,7 @@
 {
   "private": true,
   "name": "chakravyuh-siege",
-  "version": "0.3.0",
+  "version": "0.6.0",
   "description": "Chakravyuh: the daily siege - rotate the rings, break the wall, find the way out.",
   "license": "BSD-3-Clause",
   "type": "module",

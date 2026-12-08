@@ -8,11 +8,11 @@ const SFX: Sfx[] = ['turn0', 'turn1', 'turn2', 'clasp', 'bell', 'tap', 'star0', 
 const TRACK_GAIN: Record<Track, number> = { siege: 0.38, raid: 0.6, legend: 0.5 };
 const TRACK_LOOP: Record<Track, boolean> = { siege: true, raid: true, legend: false };
 
-export type Mode = 'all' | 'sfx' | 'off';
-let mode: Mode = 'all';
+let musicOn = true;
+let sfxOn = true;
 try {
-  const m = localStorage.getItem('cv-audio');
-  if (m === 'all' || m === 'sfx' || m === 'off') mode = m;
+  musicOn = localStorage.getItem('cv-music') !== '0';
+  sfxOn = localStorage.getItem('cv-sfx') !== '0';
 } catch {
   /* storage can be unavailable */
 }
@@ -26,21 +26,30 @@ let current: Track | null = null;
 let wanted: Track | null = null;
 let ready = false;
 
-export const getMode = (): Mode => mode;
-export function cycleMode(): Mode {
-  mode = mode === 'all' ? 'sfx' : mode === 'sfx' ? 'off' : 'all';
+export const isMusicOn = (): boolean => musicOn;
+export const isSfxOn = (): boolean => sfxOn;
+function save(k: string, v: boolean): void {
   try {
-    localStorage.setItem('cv-audio', mode);
+    localStorage.setItem(k, v ? '1' : '0');
   } catch {
     /* ignore */
   }
+}
+export function setMusic(on: boolean): void {
+  musicOn = on;
+  save('cv-music', on);
   applyMode();
-  return mode;
+}
+export function setSfx(on: boolean): void {
+  sfxOn = on;
+  save('cv-sfx', on);
+  applyMode();
 }
 function applyMode(): void {
-  if (musicGain) musicGain.gain.value = mode === 'all' ? 1 : 0;
-  if (sfxGain) sfxGain.gain.value = mode === 'off' ? 0 : 1;
-  if (mode === 'all' && wanted) music(wanted);
+  if (musicGain) musicGain.gain.value = musicOn ? 1 : 0;
+  if (sfxGain) sfxGain.gain.value = sfxOn ? 1 : 0;
+  if (!musicOn) for (const n of tracks.values()) n.el.pause();
+  else if (wanted) music(wanted);
 }
 
 /** call from the first user gesture */
@@ -73,7 +82,7 @@ export function unlock(): void {
 }
 
 export function play(name: Sfx, volume = 0.6, rate = 1): void {
-  if (!ctx || !sfxGain || mode === 'off') return;
+  if (!ctx || !sfxGain || !sfxOn) return;
   const b = buffers.get(name);
   if (!b) return;
   const s = ctx.createBufferSource();
@@ -115,7 +124,7 @@ export function music(t: Track | null, secs = 1.6): void {
   if (!ctx || !ready) return;
   if (t === current && t !== null) {
     const n = tracks.get(t);
-    if (n && n.el.paused && mode === 'all') void n.el.play().catch(() => undefined);
+    if (n && n.el.paused && musicOn) void n.el.play().catch(() => undefined);
     return;
   }
   for (const [k, n] of tracks) {
@@ -130,7 +139,7 @@ export function music(t: Track | null, secs = 1.6): void {
   if (!t) return;
   const n = trackNode(t);
   if (!n) return;
-  if (mode === 'all') {
+  if (musicOn) {
     if (n.el.ended || t === 'legend') n.el.currentTime = n.el.ended ? 0 : n.el.currentTime;
     void n.el.play().catch(() => undefined);
   }

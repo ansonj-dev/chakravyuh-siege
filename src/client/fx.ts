@@ -11,8 +11,8 @@ export function startBackground(cv: HTMLCanvasElement): { flash: (c: string) => 
   let dpr = 1;
   let flashC = '';
   let flashT = 0;
-  const stars = Array.from({ length: 110 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.3 + 0.2, p: Math.random() * TAU }));
-  const embers = Array.from({ length: 36 }, () => ({ x: Math.random(), y: Math.random(), v: 0.02 + Math.random() * 0.05, s: Math.random() * 2 + 0.6, p: Math.random() * TAU }));
+  const stars = Array.from({ length: 28 }, () => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.3 + 0.2, p: Math.random() * TAU }));
+  const embers = Array.from({ length: 18 }, () => ({ x: Math.random(), y: Math.random(), v: 0.02 + Math.random() * 0.05, s: Math.random() * 2 + 0.6, p: Math.random() * TAU }));
   const resize = (): void => {
     dpr = Math.min(2, window.devicePixelRatio || 1);
     w = window.innerWidth;
@@ -31,25 +31,17 @@ export function startBackground(cv: HTMLCanvasElement): { flash: (c: string) => 
     last = t;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, '#1f0c2e');
-    g.addColorStop(0.55, '#140820');
-    g.addColorStop(1, '#0b0410');
+    g.addColorStop(0, '#1d1410');
+    g.addColorStop(0.55, '#150e0b');
+    g.addColorStop(1, '#0a0605');
     ctx.fillStyle = g;
     ctx.fillRect(0, 0, w, h);
-    // nebula glows
-    for (const [cx, cy, r, c] of [[0.2, 0.25, 0.6, 'rgba(120,40,150,0.20)'], [0.85, 0.7, 0.55, 'rgba(200,90,40,0.13)'], [0.5, 0.4, 0.5, 'rgba(60,40,140,0.15)']] as const) {
-      const rg = ctx.createRadialGradient(cx * w, cy * h, 0, cx * w, cy * h, r * Math.max(w, h));
-      rg.addColorStop(0, c);
-      rg.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = rg;
-      ctx.fillRect(0, 0, w, h);
-    }
     // yantra
     ctx.save();
     ctx.translate(w / 2, h * 0.42);
     const R = Math.min(w, h) * 0.62;
     ctx.rotate(t / 90000);
-    ctx.strokeStyle = 'rgba(240,190,100,0.07)';
+    ctx.strokeStyle = 'rgba(230,180,100,0.05)';
     ctx.lineWidth = 1.4;
     for (let k = 0; k < 3; k++) {
       ctx.beginPath();
@@ -74,7 +66,7 @@ export function startBackground(cv: HTMLCanvasElement): { flash: (c: string) => 
     ctx.restore();
     // stars
     for (const s of stars) {
-      ctx.globalAlpha = 0.35 + 0.45 * Math.sin(t / 900 + s.p);
+      ctx.globalAlpha = 0.12 + 0.16 * Math.sin(t / 2400 + s.p);
       ctx.fillStyle = '#ffeacc';
       ctx.beginPath();
       ctx.arc(s.x * w, s.y * h, s.r, 0, TAU);

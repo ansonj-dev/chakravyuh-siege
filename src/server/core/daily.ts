@@ -1,5 +1,6 @@
 import { redis } from '@devvit/web/server';
-import { dailyPuzzle, dayNumber } from '../../shared/vyuh';
+import { dailyPuzzle, dayNumber, twistKindForAsura } from '../../shared/vyuh';
+import { asuraOfDay } from '../../shared/lore';
 import type { Puzzle } from '../../shared/vyuh';
 import type { BoardRow, DailyResult, Rival } from '../../shared/api';
 import { K, TTL_DAILY } from './keys';
@@ -15,7 +16,7 @@ export async function getDaily(day: number): Promise<Puzzle> {
       /* regenerate below */
     }
   }
-  const p = dailyPuzzle(day);
+  const p = dailyPuzzle(day, twistKindForAsura(asuraOfDay(day)));
   await redis.set(K.daily(day), JSON.stringify(p));
   await redis.expire(K.daily(day), TTL_DAILY);
   return p;

@@ -2,25 +2,23 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Chakravyuh Siege</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <canvas id="bg"></canvas>
+    <canvas id="bg" aria-hidden="true"></canvas>
     <div id="app">
       <div id="top">
         <img id="portrait" alt="" />
         <div class="info">
           <div id="aname">Chakravyuh Siege</div>
-          <div id="ataunt"></div>
-          <div id="hp"><i></i></div>
+          <div id="hp" role="img"><i></i></div>
           <div id="hpt"></div>
         </div>
         <div id="chips">
-          <span class="chip" id="streak"></span>
-          <span class="chip" id="tokens"></span>
-          <span class="chiprow"><button class="chip" id="tipsbtn" aria-label="Move tips">Tips</button><button class="chip" id="mute" aria-label="Sound settings">♪</button></span>
+          <span class="chip hidden" id="streak"></span>
+          <button class="chip" id="opts">Options</button>
         </div>
       </div>
       <div id="hud"></div>

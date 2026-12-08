@@ -1,7 +1,9 @@
 import { redis } from '@devvit/web/server';
+import { weekNumber } from '../../shared/vyuh';
 import type { Puzzle } from '../../shared/vyuh';
 import type { ForgedMeta } from '../../shared/api';
-import { K, TTL_FORGE } from './keys';
+import { DAY_S, K, TTL_FORGE } from './keys';
+import { addPoints } from './user';
 
 const POOL_MAX = 200;
 const n = (v: string | undefined): number => (v ? Number.parseInt(v, 10) || 0 : 0);
@@ -59,30 +61,67 @@ export async function getForged(id: string): Promise<Puzzle | null> {
   }
 }
 
+async function metaFor(id: string, name: string | null): Promise<ForgedMeta | null> {
+  const m = await redis.hGetAll(K.forgeMeta(id));
+  if (!m.creator) return null;
+  const solved = name ? (await redis.zScore(K.forgeSolved(id), name)) !== undefined : false;
+  const vote = name ? n(await redis.hGet(K.forgeVotes(id), name)) : 0;
+  return {
+    id,
+    creator: m.creator,
+    title: n(m.title),
+    sigil: n(m.sigil),
+    par: n(m.par),
+    links: n(m.links),
+    solves: n(m.solves),
+    up: n(m.up),
+    down: n(m.down),
+    mine: !!name && m.creator.toLowerCase() === name.toLowerCase(),
+    solved,
+    vote,
+    createdAt: n(m.createdAt),
+  };
+}
+
 export async function listForged(sort: 'top' | 'new', name: string | null): Promise<ForgedMeta[]> {
   const key = sort === 'top' ? K.forgeTop : K.forgeNew;
   const rows = await redis.zRange(key, 0, 14, { by: 'rank', reverse: true });
   const out: ForgedMeta[] = [];
   for (const r of rows) {
-    const m = await redis.hGetAll(K.forgeMeta(r.member));
-    if (!m.creator) continue;
-    const solved = name ? (await redis.zScore(K.forgeSolved(r.member), name)) !== undefined : false;
-    const vote = name ? n(await redis.hGet(K.forgeVotes(r.member), name)) : 0;
-    out.push({
-      id: r.member,
-      creator: m.creator,
-      title: n(m.title),
-      sigil: n(m.sigil),
-      par: n(m.par),
-      links: n(m.links),
-      solves: n(m.solves),
-      up: n(m.up),
-      down: n(m.down),
-      mine: !!name && m.creator.toLowerCase() === name.toLowerCase(),
-      solved,
-      vote,
-      createdAt: n(m.createdAt),
-    });
+    const meta = await metaFor(r.member, name);
+    if (meta) out.push(meta);
   }
   return out;
+}
+
+/** glory for a forger whose Vyuh is picked as Forge of the Day */
+export const FEATURED_GLORY = 100;
+
+/**
+ * Forge of the Day: the best-rated community Vyuh (clears + votes) that has not been featured
+ * before. Picked lazily on the first request of the day and then fixed for everyone.
+ */
+export async function getFeatured(day: number, name: string | null): Promise<ForgedMeta | null> {
+  let id = await redis.get(K.featured(day));
+  if (!id) {
+    const seen = new Set((await redis.zRange(K.featuredSeen, 0, -1, { by: 'rank' })).map((m) => m.member));
+    const top = await redis.zRange(K.forgeTop, 0, 19, { by: 'rank', reverse: true });
+    const pick = top.find((t) => t.score > 0 && !seen.has(t.member));
+    if (!pick) return null;
+    // only the first request of the day claims the pick and rewards the forger
+    const claim = await redis.incrBy(`${K.featured(day)}:claim`, 1);
+    await redis.expire(`${K.featured(day)}:claim`, DAY_S * 3);
+    if (claim !== 1) {
+      id = await redis.get(K.featured(day));
+      return id ? metaFor(id, name) : null;
+    }
+    id = pick.member;
+    await redis.set(K.featured(day), id);
+    await redis.expire(K.featured(day), DAY_S * 3);
+    await redis.zAdd(K.featuredSeen, { member: id, score: day });
+    await redis.expire(K.featuredSeen, TTL_FORGE);
+    const creator = (await redis.hGet(K.forgeMeta(id), 'creator')) ?? '';
+    if (creator) await addPoints(creator, weekNumber(day), FEATURED_GLORY);
+  }
+  return metaFor(id, name);
 }

@@ -11,7 +11,7 @@
   "server": { "dir": "dist/server", "entry": "index.cjs" },
   "permissions": {
     "redis": true,
-    "reddit": { "asUser": ["SUBMIT_COMMENT"] }
+    "reddit": { "asUser": ["SUBMIT_COMMENT", "SUBSCRIBE_TO_SUBREDDIT"] }
   },
   "menu": {
     "items": [
@@ -28,6 +28,16 @@
       "daily-siege": { "endpoint": "/internal/cron/daily-siege", "cron": "0 0 * * *" },
       "rally-noon": { "endpoint": "/internal/cron/rally-noon", "cron": "0 14 * * *" },
       "rally-last": { "endpoint": "/internal/cron/rally-last", "cron": "0 21 * * *" }
+    }
+  },
+  "settings": {
+    "subreddit": {
+      "rankFlair": {
+        "type": "boolean",
+        "label": "Give players their rank as user flair",
+        "helpText": "After a daily clear the app sets flair such as 'Yoddha · 4-day streak'. It never replaces flair a player or moderator chose.",
+        "defaultValue": false
+      }
     }
   },
   "marketingAssets": { "icon": "icon.png" },

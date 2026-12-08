@@ -318,8 +318,11 @@ export class Board {
       }
     }
 
+    this.drawTwist(t);
+
     // tap hint on the selected ring: tap a side and that side is pushed down
-    if (this.mode === 'play' && !this.locked) {
+    const tw = p.twist;
+    if (this.mode === 'play' && !this.locked && !(tw?.kind === 'bound' && tw.ring === this.selected)) {
       const rad = this.ro - this.selected * this.bw - this.bw * 0.5;
       ctx.fillStyle = `rgba(255,240,190,${0.4 + 0.35 * Math.sin(t / 300)})`;
       for (const side of [1, -1]) {
@@ -334,14 +337,15 @@ export class Board {
       }
     }
 
-    // chain clasps
+    // chain clasps (gold when the asura has mirrored them)
+    const clasp = p.twist?.kind === 'mirror' ? '#ffcf5a' : '#4fe0cc';
     for (const [a, b] of p.links) {
       const ra = this.ro - a * this.bw - this.bw * 0.5;
       const rb = this.ro - b * this.bw - this.bw * 0.5;
       ctx.save();
-      ctx.shadowColor = '#4fe0cc';
+      ctx.shadowColor = clasp;
       ctx.shadowBlur = 10;
-      ctx.strokeStyle = '#4fe0cc';
+      ctx.strokeStyle = clasp;
       ctx.lineWidth = Math.max(4, this.bw * 0.2);
       ctx.lineCap = 'round';
       ctx.beginPath();
@@ -427,6 +431,52 @@ export class Board {
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
   }
 
+  /** the asura's rule change, drawn on the ring it touches */
+  private drawTwist(t: number): void {
+    const tw = this.puzzle?.twist;
+    if (!tw || tw.kind === 'none' || tw.kind === 'mirror' || this.mode !== 'play') return;
+    const ctx = this.ctx;
+    const outer = this.ro - tw.ring * this.bw;
+    const mid = outer - this.bw * 0.5;
+    const tagA = (-3 * Math.PI) / 4; // upper left, clear of the gate, the side arrows and the clasps
+    ctx.save();
+    if (tw.kind === 'bound') {
+      // dashed binding cords around the frozen ring
+      ctx.strokeStyle = this.asuraColor;
+      ctx.globalAlpha = 0.75 + 0.2 * Math.sin(t / 400);
+      ctx.lineWidth = 2;
+      ctx.setLineDash([6, 5]);
+      for (const rad of [outer - 2, outer - this.bw + 2]) {
+        ctx.beginPath();
+        ctx.arc(this.cx, this.cy, rad, 0, TAU);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+    } else {
+      // heavy: a thick brass band
+      ctx.strokeStyle = 'rgba(255,214,130,0.55)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(this.cx, this.cy, outer - 1.5, 0, TAU);
+      ctx.stroke();
+    }
+    // a small tag naming the rule
+    const label = tw.kind === 'bound' ? 'BOUND' : '×2';
+    const x = this.cx + Math.cos(tagA) * mid;
+    const y = this.cy + Math.sin(tagA) * mid;
+    ctx.globalAlpha = 1;
+    ctx.font = `700 ${Math.max(10, Math.round(this.bw * 0.34))}px Rajdhani, sans-serif`;
+    const w = ctx.measureText(label).width + 10;
+    const h = Math.max(14, this.bw * 0.46);
+    ctx.fillStyle = tw.kind === 'bound' ? this.asuraColor : '#e8b84a';
+    ctx.fillRect(x - w / 2, y - h / 2, w, h);
+    ctx.fillStyle = tw.kind === 'bound' ? '#fff' : '#25140a';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, x, y + 0.5);
+    ctx.restore();
+  }
+
   private drawAsura(t: number): void {
     const ctx = this.ctx;
     const R0 = this.ro * 1.02;
@@ -450,8 +500,8 @@ export class Board {
     }
     ctx.globalAlpha = 1;
     const base = ctx.createRadialGradient(this.cx, this.cy, 0, this.cx, this.cy, R0);
-    base.addColorStop(0, 'rgba(10,4,16,0.55)');
-    base.addColorStop(1, 'rgba(10,4,16,0.25)');
+    base.addColorStop(0, 'rgba(14,8,5,0.55)');
+    base.addColorStop(1, 'rgba(14,8,5,0.25)');
     ctx.fillStyle = base;
     ctx.beginPath();
     ctx.arc(this.cx, this.cy, R0, 0, TAU);
@@ -477,7 +527,7 @@ export class Board {
         } else if (isLit) {
           ctx.fillStyle = `rgba(255,205,100,${0.42 + 0.18 * Math.sin(t / 260 - (r * 2 + s) * 0.7)})`;
         } else {
-          ctx.fillStyle = 'rgba(14,6,22,0.9)';
+          ctx.fillStyle = 'rgba(18,11,8,0.9)';
         }
         ctx.fill();
         ctx.strokeStyle = onRoute ? '#fff' : isLit ? 'rgba(255,224,150,0.95)' : 'rgba(255,255,255,0.07)';
@@ -557,7 +607,7 @@ export class Board {
     ctx.save();
     ctx.translate(this.cx, this.cy);
     const glow = ctx.createRadialGradient(0, 0, 2, 0, 0, rr * 1.7);
-    glow.addColorStop(0, lit ? 'rgba(255,230,150,0.95)' : 'rgba(150,100,220,0.5)');
+    glow.addColorStop(0, lit ? 'rgba(255,230,150,0.95)' : 'rgba(190,150,100,0.5)');
     glow.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = glow;
     ctx.beginPath();

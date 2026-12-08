@@ -1,5 +1,5 @@
 import { requestExpandedMode } from '@devvit/web/client';
-import { FORMATIONS } from '../shared/vyuh';
+import { FORMATIONS, dayLabel, twistLabel } from '../shared/vyuh';
 import { ASURAS, GUARDIANS } from '../shared/lore';
 import type { SplashResponse } from '../shared/api';
 import { api } from './api';
@@ -94,12 +94,22 @@ void api<SplashResponse>('/api/splash').then((s) => {
   document.documentElement.style.setProperty('--asura', a.color);
   portrait = new Image();
   portrait.src = `asuras/${a.letter}.jpg`;
-  (document.getElementById('h') as HTMLElement).textContent = `${a.name} raids Siege #${s.day}`;
-  (document.getElementById('taunt') as HTMLElement).textContent = `"${a.taunt}"`;
-  (document.getElementById('sub') as HTMLElement).textContent = s.solved
-    ? `You broke it ${'★'.repeat(s.stars)}. ${s.players} warriors today. Beat your score?`
-    : `${FORMATIONS[s.title] ?? ''} · par ${s.par} · ${s.players} warrior${s.players === 1 ? '' : 's'} fighting`;
-  (document.querySelector('#hp i') as HTMLElement).style.width = `${Math.max(0, 100 - Math.round(s.bossPct * 100))}%`;
-  (document.getElementById('hpt') as HTMLElement).textContent = s.bossBroken ? `${a.name} has been slain!` : `${a.name} ${100 - Math.round(s.bossPct * 100)}% health`;
-  go.textContent = s.solved ? 'Play again' : 'Break the wall';
+  const set = (id: string, text: string): void => {
+    const n = document.getElementById(id);
+    if (n) n.textContent = text;
+  };
+  set('meta', `Siege #${s.day} · ${dayLabel(s.day)}${s.subreddit ? ` · r/${s.subreddit}` : ''}`);
+  const twist = twistLabel(s.twist);
+  set('raider', `Today ${a.name} raids the ${FORMATIONS[s.title] ?? 'wheel'}${twist ? ` · Twist: ${twist}` : ''}`);
+  const health = Math.max(0, 100 - Math.round(s.bossPct * 100));
+  (document.querySelector('#hp i') as HTMLElement).style.width = `${health}%`;
+  document.getElementById('hp')?.setAttribute('aria-valuenow', String(health));
+  set('hpt', s.bossBroken ? `${a.name} has been slain` : `${health}% health left`);
+  const stats = [
+    s.solved ? `You: ${'★'.repeat(s.stars)}${'☆'.repeat(3 - s.stars)} in ${s.moves} moves` : `Par ${s.par}`,
+    `${s.players} player${s.players === 1 ? '' : 's'} today`,
+    s.streak > 0 ? `${s.streak}-day streak` : '',
+  ].filter(Boolean);
+  set('stats', stats.join(' · '));
+  go.textContent = s.solved ? 'See your result' : 'Break the wall';
 });

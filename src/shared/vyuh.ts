@@ -15,6 +15,16 @@ export const STATES = S ** R;
 
 export type Link = readonly [number, number];
 
+/**
+ * The raiding asura bends one rule of the wheel for the day.
+ * - bound: one ring is frozen and cannot be turned (it is never chained)
+ * - heavy: one ring moves two sectors per turn, whether turned directly or through a clasp
+ * - mirror: clasps turn the partner ring the same way instead of the opposite way
+ */
+export type TwistKind = 'none' | 'bound' | 'heavy' | 'mirror';
+export type Twist = { kind: TwistKind; ring: number };
+export const NO_TWIST: Twist = { kind: 'none', ring: -1 };
+
 export type Puzzle = {
   id: string;
   kind: 'daily' | 'forged' | 'tutorial';
@@ -30,6 +40,8 @@ export type Puzzle = {
   /** seed for the wall letters */
   seed: number;
   creator?: string;
+  /** the day's rule change; absent on tutorial and forged boards */
+  twist?: Twist;
 };
 
 export const FORMATIONS = [
@@ -108,6 +120,45 @@ export function connectedMasks(m: readonly number[]): boolean {
 export const connected = (open: readonly number[], off: readonly number[]): boolean =>
   connectedMasks(masksOf(open, off));
 
+/** how many rings the gold light reaches from the gate (R means the core is open) */
+export function lightDepth(open: readonly number[], off: readonly number[]): number {
+  const m = masksOf(open, off);
+  if (((m[0] ?? 0) & 1) === 0) return 0;
+  let reach = expand(1, m[0] ?? 0);
+  let d = 1;
+  for (let r = 1; r < R; r++) {
+    const inn = reach & (m[r] ?? 0);
+    if (inn === 0) break;
+    reach = expand(inn, m[r] ?? 0);
+    d++;
+  }
+  return d;
+}
+
+/** light depth after each move: a spoiler-free shape of a solve (no rings, no directions) */
+export function depthTrail(puzzle: Puzzle, moves: readonly number[]): number[] {
+  let off = puzzle.start.slice();
+  return moves.map((m) => {
+    off = applyMove(off, puzzle.links, m, puzzle.twist);
+    return lightDepth(puzzle.open, off);
+  });
+}
+
+/** one emoji per move, coloured by how deep the light reached */
+export const TRAIL_GLYPHS = ['⬛', '🟥', '🟧', '🟨', '🟩', '🌟'] as const;
+export function trailText(trail: readonly number[], max = 30): string {
+  const glyphs = trail.map((d) => TRAIL_GLYPHS[Math.max(0, Math.min(R, d))] ?? '⬛');
+  return glyphs.length > max ? `${glyphs.slice(0, max - 1).join('')}…${glyphs[glyphs.length - 1] ?? ''}` : glyphs.join('');
+}
+
+/** "Mon 7 Dec" for a siege day number (UTC) */
+export function dayLabel(day: number): string {
+  const d = new Date(Date.UTC(2026, 11, 1) + (day - 1) * 86400000);
+  const wd = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()] ?? '';
+  const mo = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.getUTCMonth()] ?? '';
+  return `${wd} ${d.getUTCDate()} ${mo}`;
+}
+
 /** the cells of one gate->core route as [ring, sector] pairs (for the victory animation) */
 export function findRoute(open: readonly number[], off: readonly number[]): Array<[number, number]> | null {
   const m = masksOf(open, off);
@@ -154,19 +205,61 @@ export const moveCode = (ring: number, dir: 1 | -1): number => ring * 2 + (dir >
 export const moveRing = (code: number): number => code >> 1;
 export const moveDir = (code: number): 1 | -1 => ((code & 1) === 1 ? 1 : -1);
 
-export function applyMove(off: readonly number[], links: readonly Link[], code: number): number[] {
+/** sectors a ring moves per turn under the twist */
+export const stepOf = (ring: number, tw?: Twist): number => (tw?.kind === 'heavy' && tw.ring === ring ? 2 : 1);
+/** a bound ring cannot be turned directly */
+export const legalMove = (code: number, tw?: Twist): boolean => !(tw?.kind === 'bound' && tw.ring === moveRing(code));
+
+export function applyMove(off: readonly number[], links: readonly Link[], code: number, tw?: Twist): number[] {
   const ring = moveRing(code);
   const dir = moveDir(code);
+  const partnerDir = tw?.kind === 'mirror' ? dir : -dir;
   const out = off.slice();
-  out[ring] = mod((out[ring] ?? 0) + dir, S);
+  out[ring] = mod((out[ring] ?? 0) + dir * stepOf(ring, tw), S);
   for (const [a, b] of links) {
-    if (a === ring) out[b] = mod((out[b] ?? 0) - dir, S);
-    else if (b === ring) out[a] = mod((out[a] ?? 0) - dir, S);
+    if (a === ring) out[b] = mod((out[b] ?? 0) + partnerDir * stepOf(b, tw), S);
+    else if (b === ring) out[a] = mod((out[a] ?? 0) + partnerDir * stepOf(a, tw), S);
   }
   return out;
 }
 
+/** flipping the direction undoes a move under every twist (steps and clasp signs are symmetric) */
 export const inverseMove = (code: number): number => code ^ 1;
+
+const ringWord = (r: number): string => `ring ${r + 1}`;
+/** short label for chips, posts and comments */
+export function twistLabel(tw?: Twist): string {
+  if (!tw || tw.kind === 'none') return '';
+  if (tw.kind === 'bound') return `Bound ${ringWord(tw.ring)}`;
+  if (tw.kind === 'heavy') return `Heavy ${ringWord(tw.ring)}`;
+  return 'Mirror clasps';
+}
+/** one plain sentence that explains the rule */
+export function twistRule(tw?: Twist): string {
+  if (!tw || tw.kind === 'none') return '';
+  if (tw.kind === 'bound') return `Ring ${tw.ring + 1} is bound and cannot turn. Line the other rings up around its gaps.`;
+  if (tw.kind === 'heavy') return `Ring ${tw.ring + 1} is heavy: it moves two sectors per turn.`;
+  return 'Mirror clasps: chained rings turn the same way, not opposite.';
+}
+/** which rule each asura bends, in a fixed rotation so every week mixes plain and twisted days */
+const TWIST_ROTATION: TwistKind[] = ['none', 'bound', 'heavy', 'mirror'];
+export const twistKindForAsura = (asura: number): TwistKind => TWIST_ROTATION[mod(asura, TWIST_ROTATION.length)] ?? 'none';
+export const TWIST_NAMES: Record<TwistKind, string> = { none: 'No twist', bound: 'Binds a ring', heavy: 'Makes a ring heavy', mirror: 'Mirrors the clasps' };
+
+/** turn a twist kind into a concrete rule for these links; falls back so every twist is meaningful */
+function resolveTwist(kind: TwistKind, links: readonly Link[], rng: () => number): Twist {
+  const chained = new Set(links.flatMap((l) => [l[0], l[1]]));
+  if (kind === 'mirror' && links.length === 0) kind = 'heavy';
+  if (kind === 'bound') {
+    // never the gate ring, never a chained ring (a clasp would drag it)
+    const free = [1, 2, 3, 4].filter((r) => !chained.has(r));
+    if (!free.length) kind = 'heavy';
+    else return { kind, ring: free[Math.floor(rng() * free.length)] ?? free[0]! };
+  }
+  if (kind === 'heavy') return { kind, ring: 1 + Math.floor(rng() * (R - 1)) };
+  if (kind === 'mirror') return { kind, ring: -1 };
+  return NO_TWIST;
+}
 
 // ------------------------------------------------------------------ solver (BFS over 12^5 states)
 const encode = (off: readonly number[]): number => {
@@ -187,7 +280,7 @@ const decode = (n: number): number[] => {
 export type Solution = { par: number; first: number | null };
 
 /** shortest number of moves to solve from `start`, plus the first move of an optimal line */
-export function solve(open: readonly number[], links: readonly Link[], start: readonly number[]): Solution | null {
+export function solve(open: readonly number[], links: readonly Link[], start: readonly number[], tw?: Twist): Solution | null {
   if (connected(open, start)) return { par: 0, first: null };
   const dist = new Int16Array(STATES).fill(-1);
   const firstMove = new Int8Array(STATES).fill(-1);
@@ -201,7 +294,8 @@ export function solve(open: readonly number[], links: readonly Link[], start: re
     const cur = queue[head++]!;
     const off = decode(cur);
     for (let code = 0; code < R * 2; code++) {
-      const nxt = applyMove(off, links, code);
+      if (!legalMove(code, tw)) continue;
+      const nxt = applyMove(off, links, code, tw);
       const ni = encode(nxt);
       if (dist[ni] !== -1) continue;
       dist[ni] = (dist[cur] ?? 0) + 1;
@@ -280,13 +374,14 @@ function pickLinks(rng: () => number, count: number): Link[] {
 }
 
 /** random walk away from the solved orientation */
-export function scramble(rng: () => number, links: readonly Link[], steps: number): number[] {
+export function scramble(rng: () => number, links: readonly Link[], steps: number, tw?: Twist): number[] {
   let off = new Array<number>(R).fill(0);
   let last = -1;
   for (let i = 0; i < steps; i++) {
     let code = Math.floor(rng() * R * 2);
     if (last >= 0 && code === inverseMove(last)) code = (code + 2) % (R * 2);
-    off = applyMove(off, links, code);
+    if (!legalMove(code, tw)) code = (code + 2) % (R * 2);
+    off = applyMove(off, links, code, tw);
     last = code;
   }
   return off;
@@ -303,6 +398,7 @@ export function buildPuzzle(opts: {
   links?: Link[];
   scrambleSteps?: number;
   minPar?: number;
+  twist?: TwistKind;
 }): Puzzle | null {
   const minPar = opts.minPar ?? opts.tier.minPar;
   let best: Puzzle | null = null;
@@ -310,8 +406,9 @@ export function buildPuzzle(opts: {
     const rng = mulberry32(hash32(opts.seed + attempt * 7919));
     const open = opts.open ?? carve(rng, opts.tier.extraOpen);
     const links = opts.links ?? pickLinks(rng, opts.tier.links);
-    const start = scramble(rng, links, opts.scrambleSteps ?? opts.tier.scramble);
-    const sol = solve(open, links, start);
+    const twist = resolveTwist(opts.twist ?? 'none', links, rng);
+    const start = scramble(rng, links, opts.scrambleSteps ?? opts.tier.scramble, twist);
+    const sol = solve(open, links, start, twist);
     if (!sol) continue;
     const cand: Puzzle = {
       id: opts.id,
@@ -323,6 +420,7 @@ export function buildPuzzle(opts: {
       title: opts.title ?? Math.floor(rng() * FORMATIONS.length),
       sigil: opts.sigil ?? Math.floor(rng() * SIGILS.length),
       seed: hash32(opts.seed),
+      ...(twist.kind === 'none' ? {} : { twist }),
     };
     if (sol.par >= minPar) return cand;
     if (!best || cand.par > best.par) best = cand;
@@ -338,9 +436,10 @@ export const dayNumber = (ms: number): number => Math.floor((ms - EPOCH) / 86400
 export const weekNumber = (day: number): number => Math.floor((day - 1) / 7);
 export const dayOfWeek = (day: number): number => mod(day - 1 + 1, 7); // 2026-12-01 is a Tuesday -> index 1 (Mon=0)
 
-export function dailyPuzzle(day: number): Puzzle {
+/** the day's board; `twist` comes from the raiding asura (see twistKindForAsura) */
+export function dailyPuzzle(day: number, twist: TwistKind = 'none'): Puzzle {
   const tier = TIERS[dayOfWeek(day)] ?? TIERS[0]!;
-  const p = buildPuzzle({ id: `d${day}`, kind: 'daily', seed: 1000003 * day + 17, tier });
+  const p = buildPuzzle({ id: `d${day}`, kind: 'daily', seed: 1000003 * day + 17, tier, twist });
   if (!p) throw new Error('daily puzzle generation failed');
   return p;
 }
@@ -362,8 +461,8 @@ export function tutorialPuzzle(step: 0 | 1 | 2): Puzzle {
 export function replay(puzzle: Puzzle, moves: readonly number[]): { ok: boolean; offsets: number[] } {
   let off = puzzle.start.slice();
   for (const m of moves) {
-    if (!Number.isInteger(m) || m < 0 || m >= R * 2) return { ok: false, offsets: off };
-    off = applyMove(off, puzzle.links, m);
+    if (!Number.isInteger(m) || m < 0 || m >= R * 2 || !legalMove(m, puzzle.twist)) return { ok: false, offsets: off };
+    off = applyMove(off, puzzle.links, m, puzzle.twist);
   }
   return { ok: connected(puzzle.open, off), offsets: off };
 }

@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import type { Context } from 'hono';
 import { context, reddit, redis } from '@devvit/web/server';
-import { FORMATIONS, replay, starsFor, validateForge, weekNumber } from '../../shared/vyuh';
+import { FORMATIONS, dayLabel, depthTrail, replay, starsFor, trailText, twistLabel, validateForge, weekNumber } from '../../shared/vyuh';
 import { ASURAS, asuraOfDay } from '../../shared/lore';
 import type {
   DailyResult,
@@ -14,7 +14,8 @@ import type {
 } from '../../shared/api';
 import { getBoss, hitBoss } from '../core/boss';
 import { boardScore, getBoard, getDaily, getMyResult, today } from '../core/daily';
-import { getForged, listForged, newId, saveForged } from '../core/forge';
+import { getFeatured, getForged, listForged, newId, saveForged } from '../core/forge';
+import { updateRankFlair } from '../core/flair';
 import { DAY_S, K, TTL_DAILY } from '../core/keys';
 import { addPoints, addStars, getMe, markKill, markTutorial, recordDailySolve, spendToken, topScores } from '../core/user';
 
@@ -37,15 +38,14 @@ const clampInt = (v: unknown, lo: number, hi: number): number => {
   return Math.max(lo, Math.min(hi, n));
 };
 const msToNext = (): number => 86400000 - (Date.now() % 86400000);
-/** when in the puzzle the asura ambushes: the same move counts for everyone that day */
-const ambushPlan = (day: number): number[] => [3 + (day % 3), 8 + (day % 4)];
+/** when in the puzzle the asura ambushes: one strike, at the same move count for everyone that day */
+const ambushPlan = (day: number): number[] => [4 + (day % 4)];
 
 // ---------------------------------------------------------------- state for the splash card (cheap)
 api.get('/splash', async (c) => {
   const day = today();
   const [puzzle, boss, name] = await Promise.all([getDaily(day), getBoss(day), username()]);
-  const players = await redis.zCard(K.board(day));
-  const mine = await getMyResult(day, name);
+  const [players, mine, me] = await Promise.all([redis.zCard(K.board(day)), getMyResult(day, name), getMe(name)]);
   return c.json<SplashResponse>({
     day,
     title: puzzle.title,
@@ -56,6 +56,10 @@ api.get('/splash', async (c) => {
     bossBroken: boss.broken,
     solved: !!mine,
     stars: mine?.stars ?? 0,
+    moves: mine?.moves ?? 0,
+    streak: me.streak,
+    subreddit: context.subredditName ?? '',
+    ...(puzzle.twist ? { twist: puzzle.twist } : {}),
   });
 });
 
@@ -76,6 +80,7 @@ api.get('/state', async (c) => {
   if (name && mine && boss.broken) await markKill(name, boss.idx);
   const me = await getMe(name);
   const myWeekly = name ? ((await redis.zScore(K.weekly(weekNumber(day)), name)) ?? 0) : 0;
+  const featured = await getFeatured(day, name);
   return c.json<StateResponse>({
     day,
     puzzle,
@@ -93,6 +98,8 @@ api.get('/state', async (c) => {
     tomorrow: asuraOfDay(day + 1),
     msToNext: msToNext(),
     ambushes: ambushPlan(day),
+    subreddit: context.subredditName ?? '',
+    featured,
   });
 });
 
@@ -128,7 +135,8 @@ api.post('/daily/solve', async (c) => {
 
   const stars = hints > 0 ? Math.min(2, starsFor(moves.length, puzzle.par)) : starsFor(moves.length, puzzle.par);
   const prev = await getMyResult(day, name);
-  const result: DailyResult = { moves: moves.length, ms, stars, hints, parries };
+  const trail = depthTrail(puzzle, moves);
+  const result: DailyResult = { moves: moves.length, ms, stars, hints, parries, trail };
 
   let improved = false;
   let damage = 0;
@@ -145,6 +153,7 @@ api.post('/daily/solve', async (c) => {
     }
     newDex = ((me.dex >> asura) & 1) === 0;
     me = await recordDailySolve(name, day, stars, asura);
+    await updateRankFlair(name, me.rank, me.streak);
     damage = 100 + stars * 60 + Math.min(me.streak, 10) * 10 + parries * 40;
     points = stars * 100 + (hints === 0 ? 50 : 0) + parries * 25 + Math.min(me.streak, 10) * 10;
     await addPoints(name, weekNumber(day), points);
@@ -178,6 +187,7 @@ api.post('/daily/solve', async (c) => {
     newDex,
     tokens: me.tokens,
     rival: board.rival,
+    trail,
   });
 });
 
@@ -194,13 +204,26 @@ api.post('/share', async (c) => {
   const me = await getMe(name);
   const stars = '★'.repeat(mine.stars) + '☆'.repeat(3 - mine.stars);
   const asura = ASURAS[asuraOfDay(day)];
+  const secs = Math.round(mine.ms / 1000);
+  const time = `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}`;
+  const extras = [
+    mine.hints ? `${mine.hints} hint${mine.hints > 1 ? 's' : ''}` : '',
+    mine.parries ? `${mine.parries} parry` : '',
+    me.streak > 1 ? `${me.streak}-day streak` : '',
+  ].filter(Boolean);
   const text = [
-    `**Chakravyuh Siege #${day}** (${FORMATIONS[puzzle.title]}) ${stars}`,
+    `**Chakravyuh Siege #${day}** · ${dayLabel(day)} · ${FORMATIONS[puzzle.title] ?? 'Vyuh'}${puzzle.twist ? ` · ${twistLabel(puzzle.twist)}` : ''}`,
     '',
-    `Broke the wall in **${mine.moves}** moves (par ${puzzle.par})${mine.hints ? ` with ${mine.hints} hint${mine.hints > 1 ? 's' : ''}` : ''} and wounded **${asura?.name ?? 'the asura'}**.${me.streak > 1 ? ` Streak: ${me.streak} days.` : ''}`,
+    `${stars} · **${mine.moves}** moves (par ${puzzle.par}) · ${time}${extras.length ? ` · ${extras.join(' · ')}` : ''}`,
     '',
-    'Can you beat it? Tell me your move count (no spoilers about the route!).',
-  ].join('\n');
+    mine.trail?.length ? trailText(mine.trail) : '',
+    '',
+    `Wounded **${asura?.name ?? 'the asura'}**.`,
+    '',
+    '*Each square is one move, coloured by how far the light reached. No route spoilers.*',
+  ]
+    .filter((line, i, all) => line !== '' || all[i - 1] !== '')
+    .join('\n');
   try {
     await reddit.submitComment({ id: postId, text, runAs: 'USER' });
   } catch (e) {
@@ -208,6 +231,19 @@ api.post('/share', async (c) => {
     return bad(c, 'Could not post the comment. Reddit may need your permission first.');
   }
   await redis.hSet(K.results(day), { [name]: JSON.stringify({ ...mine, shared: true }) });
+  return c.json({ ok: true });
+});
+
+/** explicit, user-initiated join of the subreddit that hosts the siege */
+api.post('/subscribe', async (c) => {
+  const name = await username();
+  if (!name) return bad(c, 'Log in to Reddit to join.', 401);
+  try {
+    await reddit.subscribeToCurrentSubreddit();
+  } catch (e) {
+    console.error('subscribe failed', e);
+    return bad(c, 'Could not join right now.');
+  }
   return c.json({ ok: true });
 });
 
@@ -275,6 +311,8 @@ api.post('/forge/solve', async (c) => {
       await addStars(name, stars);
       await addPoints(name, weekNumber(today()), stars * 40);
       damage = 60 + stars * 30;
+      // Forge of the Day clears hit the raider harder
+      if ((await redis.get(K.featured(today()))) === id) damage += 40;
     }
   }
   const boss = damage > 0 ? await hitBoss(today(), name, damage) : await getBoss(today());
